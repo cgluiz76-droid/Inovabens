@@ -79,8 +79,12 @@ public sealed class ManutencaoService(IDbContextFactory<InovabensDb> fabrica, Au
         if (Texto.Limpo(f.Termo) is { } t)
         {
             var like = Texto.LikeBusca(t);
-            q = q.Where(c => EF.Functions.Like(FuncoesBusca.Normalizar(c.Titulo), like, @"\")
-                || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel!.Codigo), like, @"\"));
+            // "MAN-0012" ou "12" acham o chamado pelo número (o código não é coluna do banco)
+            int? numero = int.TryParse(new string([.. t.Where(char.IsDigit)]), out var n) ? n : null;
+            q = q.Where(c => c.Numero == numero
+                || EF.Functions.Like(FuncoesBusca.Normalizar(c.Titulo), like, @"\")
+                || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel!.Codigo), like, @"\")
+                || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel.Titulo), like, @"\"));
         }
         var linhas = await q.OrderByDescending(c => c.CriadoEm).Take(500)
             .Select(c => new

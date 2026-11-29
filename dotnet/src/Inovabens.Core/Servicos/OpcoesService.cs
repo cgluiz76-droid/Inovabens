@@ -41,6 +41,26 @@ public sealed class OpcoesService(IDbContextFactory<InovabensDb> fabrica)
             .ToListAsync();
     }
 
+    /// <summary>
+    /// Imóveis que podem receber um contrato de locação: finalidade locação (ou ambos), situação "Disponível" e sem outro
+    /// contrato ativo ou em rascunho. <paramref name="incluir"/> entra sempre (o imóvel do contrato que está sendo editado,
+    /// ou o que veio da proposta/ficha do imóvel).
+    /// </summary>
+    public async Task<IReadOnlyList<Opcao>> ImoveisParaLocacaoAsync(UsuarioAtual u, Guid? incluir = null)
+    {
+        if (!u.Pode(Dominio.Permissoes.ImoveisVer)) return [];
+        await using var db = await fabrica.CreateDbContextAsync();
+        var ocupados = db.ContratosLocacao
+            .Where(c => c.Status == Dominio.StatusContratoLocacao.ATIVO || c.Status == Dominio.StatusContratoLocacao.RASCUNHO)
+            .Select(c => c.ImovelId);
+        return await db.Imoveis.AsNoTracking().Where(i => i.ExcluidoEm == null).VisiveisPara(u)
+            .Where(i => i.Id == incluir
+                || (i.Finalidade != Dominio.FinalidadeImovel.VENDA && i.Situacao == Dominio.SituacaoImovel.DISPONIVEL && !ocupados.Contains(i.Id)))
+            .OrderBy(i => i.Codigo)
+            .Select(i => new Opcao(i.Id, i.Codigo + " · " + i.Titulo))
+            .ToListAsync();
+    }
+
     /// <summary>Imóveis visíveis ao usuário com a situação, para filtrar por situação na própria tela (Agenda).</summary>
     public async Task<IReadOnlyList<OpcaoImovel>> ImoveisComSituacaoAsync(UsuarioAtual u)
     {

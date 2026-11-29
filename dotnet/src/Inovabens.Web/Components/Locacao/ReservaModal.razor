@@ -12,10 +12,8 @@
         <div class="grade-4">
             <label class="campo col-2">
                 <span>Imóvel</span>
-                <select class="input" @bind="ImovelTexto" @bind:after="Cotar" disabled="@(EditandoId is not null)">
-                    <option value="">Selecione…</option>
-                    @foreach (var i in Imoveis.Where(i => i.Ativo || i.ImovelId == Form.ImovelId)) { <option value="@i.ImovelId">@i.Codigo · @i.Titulo</option> }
-                </select>
+                <SeletorImovel Opcoes="OpcoesImovel" @bind-Valor="ImovelTexto" @bind-Valor:after="Cotar" Desabilitado="@(EditandoId is not null)"
+                               Vazio="Nenhum imóvel de temporada ativo." />
             </label>
             <label class="campo">
                 <span>Origem</span>
@@ -95,6 +93,9 @@
 
     private TemporadaImovelLinha? Imovel => Imoveis.FirstOrDefault(i => i.ImovelId == Form.ImovelId);
     private bool Administracao => Imovel?.Modalidade != ModalidadeLocacao.PROPRIO;
+
+    // imóveis de temporada ativos (e o da reserva em edição)
+    private IReadOnlyList<Opcao> OpcoesImovel => [.. Imoveis.Where(i => i.Ativo || i.ImovelId == Form.ImovelId).Select(i => new Opcao(i.ImovelId, $"{i.Codigo} · {i.Titulo}"))];
 
     private string ImovelTexto
     {

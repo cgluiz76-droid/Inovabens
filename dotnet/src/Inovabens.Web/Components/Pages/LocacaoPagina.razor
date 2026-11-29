@@ -1,6 +1,7 @@
 @page "/locacao"
 @attribute [Authorize(Policy = Permissoes.LocacaoVer)]
 @inherits ComponenteBase
+@implements IDisposable
 @inject LocacaoService Servico
 @inject VistoriaService Vistorias
 @inject LocacaoRelatoriosService Relatorios
@@ -232,13 +233,16 @@
     default:
         <section class="card">
             <div class="filtros">
-                <input class="input" type="search" aria-label="Buscar contrato" placeholder="Buscar por imóvel ou pessoa" @bind="termo" @bind:after="Carregar" />
-                <select class="input" aria-label="Situação do contrato" @bind="status" @bind:after="Carregar">
-                    <option value="">Todos</option>
+                @* mesmo padrão da lista de Imóveis: filtra enquanto digita (com uma pausa curta) *@
+                <input class="input busca" type="search" aria-label="Buscar contratos" placeholder="Buscar por contrato, imóvel ou pessoa…"
+                       @bind="termo" @bind:event="oninput" @bind:after="AoDigitar" />
+                <select class="input filtro" aria-label="Situação do contrato" @bind="status" @bind:after="Filtrar">
+                    <option value="">Todas as situações</option>
                     @foreach (var s in Enum.GetValues<StatusContratoLocacao>()) { <option value="@s">@Texto.Rotulo(s)</option> }
                 </select>
             </div>
             @if (contratos is null) { <p class="carregando">Carregando…</p> }
+            else if (contratos.Count == 0 && (Texto.Limpo(termo) is not null || status is not null)) { <p class="vazio">Nenhum contrato encontrado.</p> }
             else if (contratos.Count == 0) { <p class="vazio">Nenhum contrato. Crie o primeiro em "+ Contrato" ou a partir de uma proposta de locação aceita no CRM.</p> }
             else
             {
@@ -246,7 +250,7 @@
                     <table class="tabela">
                         <thead><tr><th>Contrato</th><th>Imóvel</th><th>Locatário</th><th>Locador</th><th>Vigência</th><th class="num">Aluguel</th><th>Situação</th></tr></thead>
                         <tbody>
-                            @foreach (var c in contratos)
+                            @foreach (var c in contratos.Skip((paginaContratos - 1) * PorPagina).Take(PorPagina))
                             {
                                 <tr>
                                     <td><a href="@($"locacao/{c.Id}")"><b>@c.Codigo</b></a>
@@ -263,6 +267,7 @@
                         </tbody>
                     </table>
                 </div>
+                <Paginacao Pagina="paginaContratos" Total="contratos.Count" TamanhoPagina="PorPagina" AoMudar="p => paginaContratos = p" />
             }
         </section>
         break;
@@ -320,6 +325,26 @@
     private IReadOnlyList<Opcao> contas = [];
     private string? termo;
     private StatusContratoLocacao? status;
+    private const int PorPagina = 25; // como a lista de Imóveis
+    private int paginaContratos = 1;
+    private CancellationTokenSource? espera;
+
+    private async Task AoDigitar()
+    {
+        espera?.Cancel();
+        espera = new CancellationTokenSource();
+        try { await Task.Delay(300, espera.Token); }
+        catch (TaskCanceledException) { return; }
+        await Filtrar();
+    }
+
+    private Task Filtrar()
+    {
+        paginaContratos = 1;
+        return Carregar();
+    }
+
+    public void Dispose() => espera?.Cancel();
     private ContratoForm? form;
     private RepasseLinha? pagando;
     private DateOnly dataPagamento = DatasBR.Hoje();

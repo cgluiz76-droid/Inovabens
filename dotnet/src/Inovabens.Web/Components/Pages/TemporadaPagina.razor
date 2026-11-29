@@ -116,10 +116,8 @@ else if (Aba == "imoveis")
 else if (Aba == "reservas")
 {
     <div class="filtros">
-        <select class="input filtro" aria-label="Imóvel" @bind="filtroImovel" @bind:after="Carregar">
-            <option value="">Todos os imóveis</option>
-            @foreach (var i in imoveis) { <option value="@i.ImovelId">@i.Codigo</option> }
-        </select>
+        <SeletorImovel Opcoes="@([.. imoveis.Select(i => new Opcao(i.ImovelId, $"{i.Codigo} · {i.Titulo}"))])" @bind-Valor="filtroImovel" @bind-Valor:after="Carregar"
+                       Classe="filtro" Placeholder="Todos os imóveis (digite para filtrar)" />
         <select class="input filtro" aria-label="Período" @bind="periodo" @bind:after="Carregar">
             <option value="futuras">Atuais e futuras</option>
             <option value="todas">Todas</option>
@@ -227,10 +225,9 @@ else
             {
                 <label class="campo">
                     <span>Imóvel</span>
-                    <select class="input" @bind="ConfigImovelId" @bind:after="CarregarConfig">
-                        <option value="">Selecione…</option>
-                        @foreach (var o in opcoesImoveis.Where(o => imoveis.All(i => i.ImovelId != o.Id))) { <option value="@o.Id">@o.Nome</option> }
-                    </select>
+                    @* só os disponíveis para locação que ainda não são de temporada *@
+                    <SeletorImovel Opcoes="@([.. opcoesImoveis.Where(o => imoveis.All(i => i.ImovelId != o.Id))])" @bind-Valor="ConfigImovelId" @bind-Valor:after="CarregarConfig"
+                                   Vazio="Nenhum imóvel disponível para locação fora da temporada." />
                 </label>
             }
             <div class="grade-4">
@@ -369,7 +366,7 @@ else
         configImovelId = i?.ImovelId;
         if (i is null)
         {
-            if (await Executar(async () => opcoesImoveis = await Opcoes.ImoveisAsync(Usuario))) config = new TemporadaConfigForm();
+            if (await Executar(async () => opcoesImoveis = await Opcoes.ImoveisParaLocacaoAsync(Usuario))) config = new TemporadaConfigForm();
             return;
         }
         await Executar(async () => config = await Servico.ConfigAsync(Usuario, i.ImovelId));

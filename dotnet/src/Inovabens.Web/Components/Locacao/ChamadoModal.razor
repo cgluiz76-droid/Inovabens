@@ -11,10 +11,7 @@
         <MensagemErro Texto="@Erro" />
         <label class="campo">
             <span>Imóvel</span>
-            <select class="input" @bind="ImovelId" disabled="@(EditandoId is not null || ImovelFixo)">
-                <option value="">Selecione…</option>
-                @foreach (var i in imoveis) { <option value="@i.Id">@i.Nome</option> }
-            </select>
+            <SeletorImovel Opcoes="imoveis" @bind-Valor="ImovelId" Desabilitado="@(EditandoId is not null || ImovelFixo)" />
             <ValidationMessage For="() => Form.ImovelId" />
         </label>
         <label class="campo">

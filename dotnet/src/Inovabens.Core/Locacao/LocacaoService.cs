@@ -43,7 +43,10 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
         if (Texto.Limpo(termo) is { } t)
         {
             var like = Texto.LikeBusca(t);
-            q = q.Where(c => EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel!.Codigo), like, @"\")
+            // "LOC-0012" ou "12" acham o contrato pelo número (o código não é coluna do banco)
+            int? numero = int.TryParse(new string([.. t.Where(char.IsDigit)]), out var n) ? n : null;
+            q = q.Where(c => c.Numero == numero
+                || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel!.Codigo), like, @"\")
                 || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel.Titulo), like, @"\")
                 || c.Partes.Any(p => EF.Functions.Like(FuncoesBusca.Normalizar(p.Pessoa!.NomeRazao), like, @"\")));
         }

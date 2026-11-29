@@ -14,10 +14,9 @@
         <div class="grade-3">
             <label class="campo col-2">
                 <span>Imóvel</span>
-                <select class="input" @bind="ImovelId" disabled="@Travado">
-                    <option value="">Selecione…</option>
-                    @foreach (var i in imoveis) { <option value="@i.Id">@i.Nome</option> }
-                </select>
+                @* só os disponíveis para locação (finalidade locação, situação Disponível, sem outro contrato) *@
+                <SeletorImovel Opcoes="imoveis" @bind-Valor="ImovelId" Desabilitado="Travado"
+                               Vazio="Nenhum imóvel disponível para locação (finalidade Locação, situação Disponível e sem contrato)." />
                 <ValidationMessage For="() => Form.ImovelCodigo" />
             </label>
             <label class="campo">
@@ -209,7 +208,7 @@
     {
         await Executar(async () =>
         {
-            imoveis = await Opcoes.ImoveisAsync(Usuario);
+            imoveis = await Opcoes.ImoveisParaLocacaoAsync(Usuario, Form.ImovelId);
             pessoas = await Opcoes.PessoasAsync(Usuario, 5000);
             foreach (var p in pessoas) nomes.TryAdd(p.Id, p.Nome);
             foreach (var p in Form.Partes.Where(p => p.PessoaId is { } id && p.PessoaNome is not null)) nomes.TryAdd(p.PessoaId!.Value, p.PessoaNome!);

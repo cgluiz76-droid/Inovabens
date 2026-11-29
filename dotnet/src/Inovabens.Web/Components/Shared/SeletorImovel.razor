@@ -1,0 +1,131 @@
+@* Escolha de UM imóvel digitando parte do código ou do nome (sem diferenciar maiúsculas nem acentos), no mesmo padrão
+   do BuscaMultipla do CRM. Troca os <select> longos, onde era preciso rolar a lista inteira para achar o imóvel.
+   Setas + Enter escolhem pelo teclado; Esc fecha; apagar o texto limpa a escolha (vira "todos" num filtro).
+   Valor é o Id em texto ("" = nenhum), como os <select> que ele substitui: @bind-Valor="ImovelId" @bind-Valor:after="…". *@
+
+<div class="busca-multipla">
+    <input class="input @Classe" type="text" role="combobox" autocomplete="off" data-sem-enviar
+           aria-expanded="@(aberto ? "true" : "false")" aria-controls="@idLista" aria-label="@Rotulo"
+           placeholder="@Placeholder" disabled="@Desabilitado"
+           @bind="termo" @bind:event="oninput" @bind:after="AoDigitar" @onfocus="AoFocar" @onblur="AoSair" @onkeydown="AoTeclar" />
+    @if (aberto && !Desabilitado)
+    {
+        <ul class="busca-opcoes" id="@idLista" role="listbox">
+            @if (Encontrados.Count == 0)
+            {
+                <li class="busca-vazio">@(Opcoes.Count == 0 ? Vazio : $"Nada encontrado para \"{termo}\".")</li>
+            }
+            @for (var n = 0; n < Encontrados.Count; n++)
+            {
+                var o = Encontrados[n];
+                <li role="option" aria-selected="@(n == destaque ? "true" : "false")" class="@(n == destaque ? "destaque" : "")"
+                    @onmousedown="() => Escolher(o)" @onmousedown:preventDefault>@o.Nome</li>
+            }
+            @if (totalEncontrado > Encontrados.Count)
+            {
+                <li class="busca-vazio">+ @(totalEncontrado - Encontrados.Count) — digite mais para refinar.</li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Opcao> Opcoes { get; set; } = [];
+    [Parameter] public string Valor { get; set; } = "";
+    [Parameter] public EventCallback<string> ValorChanged { get; set; }
+    [Parameter] public string Placeholder { get; set; } = "Digite o código ou o nome do imóvel…";
+    [Parameter] public string? Rotulo { get; set; } = "Imóvel";
+    /// <summary>Texto da lista quando não há imóvel nenhum para escolher (ex.: nenhum disponível para locação).</summary>
+    [Parameter] public string Vazio { get; set; } = "Nenhum imóvel disponível.";
+    [Parameter] public bool Desabilitado { get; set; }
+    /// <summary>Classe extra do campo (ex.: "filtro" nas barras de filtros).</summary>
+    [Parameter] public string? Classe { get; set; }
+
+    private const int Limite = 50;
+    private readonly string idLista = "imovel-" + Guid.NewGuid().ToString("N")[..8];
+    private string termo = "";
+    private string? ultimoValor;
+    private bool aberto, digitando;
+    private int destaque;
+    private int totalEncontrado;
+
+    private string NomeAtual => Guid.TryParse(Valor, out var id) ? Opcoes.FirstOrDefault(o => o.Id == id)?.Nome ?? "" : "";
+
+    // o valor mudou por fora (abriu outro registro, limpou o formulário): o campo mostra o nome do escolhido
+    protected override void OnParametersSet()
+    {
+        if (ultimoValor == Valor && termo.Length > 0 || digitando) return;
+        ultimoValor = Valor;
+        termo = NomeAtual;
+    }
+
+    private List<Opcao> Encontrados
+    {
+        get
+        {
+            // com o nome do escolhido no campo, mostra a lista toda (para trocar); digitando, filtra
+            var busca = termo == NomeAtual ? "" : termo;
+            var todos = Opcoes.Where(o => Contem(o.Nome, busca)).ToList();
+            totalEncontrado = todos.Count;
+            return todos.Take(Limite).ToList();
+        }
+    }
+
+    private static bool Contem(string texto, string busca) =>
+        string.IsNullOrWhiteSpace(busca)
+        || Texto.PtBr.CompareInfo.IndexOf(texto, busca.Trim(), System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace) >= 0;
+
+    private void AoDigitar()
+    {
+        digitando = true;
+        aberto = true;
+        destaque = 0;
+    }
+
+    private void AoFocar() => aberto = true;
+
+    // saiu sem escolher: texto vazio limpa a escolha; senão volta o nome do escolhido
+    private async Task AoSair()
+    {
+        aberto = false;
+        digitando = false;
+        if (string.IsNullOrWhiteSpace(termo) && Valor != "") await Definir("", "");
+        else termo = NomeAtual;
+    }
+
+    private Task Escolher(Opcao o) => Definir(o.Id.ToString(), o.Nome);
+
+    private async Task Definir(string valor, string nome)
+    {
+        termo = nome;
+        aberto = false;
+        digitando = false;
+        destaque = 0;
+        ultimoValor = valor;
+        Valor = valor;
+        await ValorChanged.InvokeAsync(valor);
+    }
+
+    private async Task AoTeclar(KeyboardEventArgs e)
+    {
+        var encontrados = Encontrados;
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                aberto = true;
+                destaque = Math.Min(destaque + 1, Math.Max(encontrados.Count - 1, 0));
+                break;
+            case "ArrowUp":
+                destaque = Math.Max(destaque - 1, 0);
+                break;
+            case "Enter" when aberto && destaque < encontrados.Count:
+                await Escolher(encontrados[destaque]);
+                break;
+            case "Escape":
+                aberto = false;
+                termo = NomeAtual;
+                digitando = false;
+                break;
+        }
+    }
+}
