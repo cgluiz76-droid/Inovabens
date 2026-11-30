@@ -346,6 +346,62 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
         await db.SaveChangesAsync();
     }
 
+    /// <summary>
+    /// Desfaz a ativação (erro de digitação percebido depois de ativar): o contrato volta a rascunho, com tudo editável,
+    /// e as faturas geradas são apagadas. Só enquanto nada aconteceu de fato: sem recebimento (nem estornado), boleto,
+    /// repasse, reajuste, aditivo, acordo ou rescisão. Vistorias, chamados e documentos continuam ligados ao contrato.
+    /// </summary>
+    public async Task ReverterParaRascunhoAsync(UsuarioAtual u, Guid id)
+    {
+        u.Exigir(P.LocacaoEditar);
+        await using var db = await fabrica.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var c = await Contrato(db, u, id);
+        if (c.Status != StatusContratoLocacao.ATIVO) throw new RegraNegocioException("_", "Só o contrato ativo pode voltar a rascunho.");
+        var faturas = await db.FaturasLocacao.Include(f => f.Itens).Where(f => f.ContratoId == id).ToListAsync();
+        var ids = faturas.Select(f => f.Id).ToList();
+        if (await db.FaturaLocacaoPagamentos.AnyAsync(p => ids.Contains(p.FaturaId)))
+            throw new RegraNegocioException("_", "O contrato já tem recebimento (mesmo estornado): não dá para voltar a rascunho. Corrija com aditivo ou desconto.");
+        // boleto (mesmo cancelado) fica ligado à fatura no banco e no Cora
+        if (await db.FaturaBoletos.AnyAsync(b => b.FaturaId != null && ids.Contains(b.FaturaId.Value)))
+            throw new RegraNegocioException("_", "Já houve boleto emitido para este contrato: não dá para voltar a rascunho. Corrija com aditivo ou desconto.");
+        if (await db.RepassesLocacao.AnyAsync(r => r.ContratoId == id))
+            throw new RegraNegocioException("_", "O contrato já tem repasse: não dá para voltar a rascunho.");
+        if (faturas.Any(f => f.Rescisao) || await db.ContratoLocacaoHistorico.AnyAsync(h => h.ContratoId == id && h.Tipo != TipoHistoricoLocacao.DOCUMENTO))
+            throw new RegraNegocioException("_", "O contrato já tem reajuste, aditivo, acordo ou rescisão: não dá para voltar a rascunho.");
+
+        var antes = c.Copia();
+        foreach (var f in faturas)
+            audit.Registrar(db, u.Id, "faturas_locacao", f.Id, "EXCLUIR",
+                new { f.Competencia, f.Vencimento, f.Status, itens = f.Itens.Select(i => new { i.Descricao, i.Valor }) },
+                new { motivo = $"{c.Codigo} voltou a rascunho" });
+        db.FaturaLocacaoItens.RemoveRange(faturas.SelectMany(f => f.Itens));
+        db.FaturasLocacao.RemoveRange(faturas);
+
+        // avisos de reajuste/fim/garantia: as tarefas pendentes da agenda saem junto (voltam ao ativar de novo)
+        var avisos = await db.LocacaoAvisos.Where(a => a.ContratoId == id).ToListAsync();
+        var tarefas = avisos.Where(a => a.CompromissoId != null).Select(a => a.CompromissoId!.Value).Distinct().ToList();
+        foreach (var t in await db.Compromissos.Where(x => tarefas.Contains(x.Id) && x.Status == StatusCompromisso.PENDENTE && x.ExcluidoEm == null).ToListAsync())
+            t.ExcluidoEm = DateTime.UtcNow;
+        db.LocacaoAvisos.RemoveRange(avisos);
+
+        // a ativação marcou o imóvel só para alugar como LOCADO: volta a disponível
+        var im = await db.Imoveis.SingleAsync(i => i.Id == c.ImovelId);
+        if (im.Finalidade == FinalidadeImovel.LOCACAO && im.Situacao == SituacaoImovel.LOCADO)
+        {
+            im.Situacao = SituacaoImovel.DISPONIVEL;
+            audit.Registrar(db, u.Id, "imoveis", im.Id, "EDITAR", new { situacao = SituacaoImovel.LOCADO }, new { situacao = im.Situacao, contrato = c.Codigo });
+        }
+
+        c.Status = StatusContratoLocacao.RASCUNHO;
+        c.AtivadoEm = null;
+        c.AtualizadoPor = u.Id;
+        c.AtualizadoEm = DateTime.UtcNow;
+        audit.Registrar(db, u.Id, "contratos_locacao", c.Id, "REVERTER", antes, new { c.Status, faturasRemovidas = faturas.Count });
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+    }
+
     /// <summary>Encerramento por acordo, sem multa nem acerto (atalho da <see cref="RescindirAsync"/>).</summary>
     public Task EncerrarAsync(UsuarioAtual u, Guid id, DateOnly data, string? motivo) =>
         RescindirAsync(u, id, new RescisaoForm { EntregaChaves = data, Iniciativa = IniciativaRescisao.ACORDO, Motivo = motivo, DevolverChaves = false });

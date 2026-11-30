@@ -43,6 +43,11 @@ else
                 <button class="btn-ghost" @onclick="AbrirAditivo" title="Mais prazo ou novo valor, com registro no histórico">Renovar / aditivo</button>
                 <button class="btn-ghost" @onclick="AbrirPreferencia" title="Venda do imóvel locado: notificar o locatário (art. 27)">Preferência na venda</button>
                 <button class="btn-ghost" @onclick="AbrirRescisao">Rescindir / encerrar</button>
+                @if (!d.Faturas.Any(f => f.Pago > 0))
+                {
+                    <button class="btn-ghost" disabled="@Ocupado" @onclick="() => { Erro = null; revertendo = true; }"
+                            title="Erro de digitação depois de ativar: volta a rascunho (tudo editável) e apaga as faturas geradas">Voltar a rascunho</button>
+                }
             }
             @if (PodeReceber && c.Status == StatusContratoLocacao.ATIVO)
             {
@@ -594,6 +599,22 @@ else
     </Modal>
 }
 
+@if (revertendo && d is not null)
+{
+    <Modal Titulo="@($"Voltar {d.Codigo} a rascunho")" AoFechar="() => revertendo = false">
+        <MensagemErro Texto="@Erro" />
+        <p>Use quando houve erro de digitação depois de ativar. O contrato volta a rascunho, com tudo editável (imóvel, início,
+            prazo, valores e partes), e <b>as @d.Faturas.Count fatura(s) gerada(s) são apagadas</b>. Ao ativar de novo, as faturas
+            são geradas com os dados corrigidos.</p>
+        <p class="pequeno mudo">Não vale se já houve recebimento, boleto, repasse, reajuste, aditivo, acordo ou rescisão.
+            Vistorias, chamados e documentos continuam ligados ao contrato.</p>
+        <div class="acoes-form">
+            <button type="button" class="btn-ghost" @onclick="() => revertendo = false">Cancelar</button>
+            <button type="button" class="btn-perigo" disabled="@Ocupado" @onclick="Reverter">Voltar a rascunho</button>
+        </div>
+    </Modal>
+}
+
 @if (cancelando is not null)
 {
     <Modal Titulo="@($"Cancelar a fatura de {cancelando.Competencia:MM/yyyy}")" AoFechar="() => cancelando = null">
@@ -1030,6 +1051,19 @@ else
                 try { await Documentos.GarantirPastaAsync(Usuario, Id); } catch (Exception) { }
             await Carregar();
             Sucesso = "Contrato ativado: o imóvel está como locado e as primeiras faturas foram geradas.";
+        }
+    }
+
+    private bool revertendo;
+
+    /// <summary>Desfaz a ativação: o serviço confere se nada aconteceu (recebimento, boleto, repasse, aditivo…).</summary>
+    private async Task Reverter()
+    {
+        if (await Executar(() => Servico.ReverterParaRascunhoAsync(Usuario, Id)))
+        {
+            revertendo = false;
+            await Carregar();
+            Sucesso = "Contrato voltou a rascunho: corrija os dados e ative de novo (as faturas são geradas outra vez).";
         }
     }
 

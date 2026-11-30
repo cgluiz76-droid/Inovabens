@@ -75,6 +75,39 @@ public class LocacaoListasTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Contrato_ativado_por_engano_volta_a_rascunho_sem_faturas()
+    {
+        var admin = await Admin();
+        var imovel = await Imovel(admin, FinalidadeImovel.LOCACAO, SituacaoImovel.DISPONIVEL);
+        var loc = S<LocacaoService>();
+        var form = await loc.NovoParaImovelAsync(admin, imovel);
+        form.Inicio = DatasBR.Hoje().AddMonths(-2);
+        form.Partes.Clear();
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Dono") }), Papel = PapelContratoLocacao.LOCADOR, Percentual = 100 });
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Inquilino") }), Papel = PapelContratoLocacao.LOCATARIO });
+        var id = await loc.CriarAsync(admin, form);
+        await loc.AtivarAsync(admin, id);
+        Assert.NotEmpty((await loc.ObterAsync(admin, id)).Faturas);
+        Assert.Equal(SituacaoImovel.LOCADO, (await S<ImoveisService>().DetalheAsync(admin, imovel)).Dados.Situacao);
+
+        await loc.ReverterParaRascunhoAsync(admin, id);
+        var d = await loc.ObterAsync(admin, id);
+        Assert.Equal(StatusContratoLocacao.RASCUNHO, d.Contrato.Status);
+        Assert.Empty(d.Faturas);
+        Assert.Equal(SituacaoImovel.DISPONIVEL, (await S<ImoveisService>().DetalheAsync(admin, imovel)).Dados.Situacao);
+        await Assert.ThrowsAsync<RegraNegocioException>(() => loc.ReverterParaRascunhoAsync(admin, id)); // já é rascunho
+
+        // corrige (agora o início pode mudar) e ativa de novo: faturas geradas com o dado novo
+        var corrigido = await loc.FormularioAsync(admin, id);
+        corrigido.Inicio = DatasBR.Hoje().AddMonths(-1);
+        await loc.AtualizarAsync(admin, id, corrigido);
+        await loc.AtivarAsync(admin, id);
+        d = await loc.ObterAsync(admin, id);
+        Assert.Equal(StatusContratoLocacao.ATIVO, d.Contrato.Status);
+        Assert.Equal(CalculoLocacao.MesDe(corrigido.Inicio!.Value), d.Faturas[0].Competencia);
+    }
+
+    [Fact]
     public async Task Laudo_e_contrato_por_link_do_drive_aparecem_no_imovel()
     {
         var admin = await Admin();
