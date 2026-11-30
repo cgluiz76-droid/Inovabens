@@ -1,0 +1,72 @@
+@inherits ComponenteBase
+@inject LocacaoDocumentosService Documentos
+
+@* Aba "Locação" do imóvel: contrato assinado e laudos de vistoria de cada contrato, para baixar quando quiser.
+   Arquivos grandes (acima de 25 MB) ficam como link do Drive, colado no contrato ou na vistoria. *@
+
+<section class="card">
+    <div class="titulo-secao"><h2>Documentos de locação</h2></div>
+    <MensagemErro Texto="@Erro" />
+    @if (contratos is null)
+    {
+        <p class="carregando">Carregando…</p>
+    }
+    else if (contratos.Count == 0)
+    {
+        <p class="vazio">Nenhum contrato de locação neste imóvel.</p>
+    }
+    else
+    {
+        <div class="tabela-container">
+            <table class="tabela">
+                <thead><tr><th>Contrato</th><th>Vigência</th><th>Contrato assinado</th><th>Laudos de vistoria</th></tr></thead>
+                <tbody>
+                    @foreach (var c in contratos)
+                    {
+                        <tr>
+                            <td class="nowrap"><a href="@($"locacao/{c.ContratoId}")"><b>@c.ContratoCodigo</b></a>
+                                <p class="pequeno mudo">@Texto.Rotulo(c.Status)</p></td>
+                            <td class="nowrap">@Texto.Data(c.Inicio) a @Texto.Data(c.Fim)</td>
+                            <td>
+                                @if (c.ContratoLink is { } cl)
+                                {
+                                    <a href="@LinkDrive.Download(cl)" target="_blank" rel="noopener">Baixar</a>
+                                    <span> · </span><a href="@cl" target="_blank" rel="noopener">Abrir no Drive</a>
+                                }
+                                else if (c.LinkPasta is { } lp)
+                                {
+                                    <a class="pequeno" href="@lp" target="_blank" rel="noopener" title="Arquivos enviados ficam na pasta do contrato">Pasta no Drive</a>
+                                }
+                                else { <span class="mudo">—</span> }
+                            </td>
+                            <td>
+                                @if (c.Laudos.Count == 0) { <span class="mudo">—</span> }
+                                @foreach (var l in c.Laudos)
+                                {
+                                    <p>
+                                        @if (l.Link is { } ll)
+                                        {
+                                            <a href="@LinkDrive.Download(ll)" target="_blank" rel="noopener">@l.Nome</a>
+                                        }
+                                        else
+                                        {
+                                            <a href="@($"locacao/vistoria/{l.VistoriaId}/laudo")" download>@l.Nome</a>
+                                        }
+                                    </p>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Guid ImovelId { get; set; }
+
+    private IReadOnlyList<DocumentosContratoImovel>? contratos;
+
+    protected override Task OnParametersSetAsync() => Executar(async () => contratos = await Documentos.DoImovelAsync(Usuario, ImovelId));
+}

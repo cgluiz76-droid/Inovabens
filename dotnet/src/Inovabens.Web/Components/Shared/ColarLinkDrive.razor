@@ -1,0 +1,59 @@
+@* Arquivo acima de 25 MB (laudo, contrato assinado): o usuário sobe no Google Drive e cola aqui o link de compartilhamento.
+   O componente só coleta o link; quem salva é a tela (AoSalvar), que valida no serviço. *@
+
+@if (!aberto)
+{
+    <button type="button" class="btn-ghost" disabled="@Desabilitado" @onclick="Abrir"
+            title="Para arquivos acima de 25 MB: suba no Google Drive e cole o link de compartilhamento">
+        @(string.IsNullOrEmpty(Atual) ? "Colar link do Drive" : "Trocar link do Drive")
+    </button>
+}
+else
+{
+    <div class="acoes-topo">
+        <input class="input" type="url" style="flex: 1 1 22rem" placeholder="https://drive.google.com/file/d/…" aria-label="@Rotulo"
+               maxlength="500" @bind="link" @bind:event="oninput" @onkeydown="Tecla" />
+        <button type="button" class="btn-primary" disabled="@(salvando || string.IsNullOrWhiteSpace(link))" @onclick="Salvar">Salvar link</button>
+        @if (!string.IsNullOrEmpty(Atual))
+        {
+            <button type="button" class="btn-ghost" disabled="@salvando" @onclick="Remover">Remover link</button>
+        }
+        <button type="button" class="btn-ghost" @onclick="() => aberto = false">Cancelar</button>
+    </div>
+    <p class="pequeno mudo">No Drive: botão direito no arquivo → Compartilhar → Copiar link.</p>
+}
+
+@code {
+    /// <summary>Link já salvo (vazio = nenhum).</summary>
+    [Parameter] public string? Atual { get; set; }
+    /// <summary>Salva o link (null remove). Devolve true se deu certo, para fechar o campo.</summary>
+    [Parameter, EditorRequired] public Func<string?, Task<bool>> AoSalvar { get; set; } = default!;
+    [Parameter] public string Rotulo { get; set; } = "Link do arquivo no Google Drive";
+    [Parameter] public bool Desabilitado { get; set; }
+
+    private bool aberto;
+    private bool salvando;
+    private string? link;
+
+    private void Abrir()
+    {
+        link = Atual;
+        aberto = true;
+    }
+
+    private async Task Tecla(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Salvar();
+        else if (e.Key == "Escape") aberto = false;
+    }
+
+    private Task Salvar() => Gravar(link);
+    private Task Remover() => Gravar(null);
+
+    private async Task Gravar(string? valor)
+    {
+        salvando = true;
+        try { if (await AoSalvar(valor)) aberto = false; }
+        finally { salvando = false; }
+    }
+}

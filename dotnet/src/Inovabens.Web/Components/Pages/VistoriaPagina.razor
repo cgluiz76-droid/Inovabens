@@ -86,22 +86,32 @@ else
             <h2>Laudo</h2>
             @if (d.LinkPasta is { } lp) { <a class="btn-ghost mini" href="@lp" target="_blank" rel="noopener">Pasta do contrato</a> }
         </div>
-        @if (v.LaudoNome is not null)
+        @if (v.LaudoLink is { } ll)
+        {
+            <p>@v.LaudoNome · <a href="@LinkDrive.Download(ll)" target="_blank" rel="noopener">Baixar</a>
+                · <a href="@ll" target="_blank" rel="noopener">Abrir no Drive</a></p>
+        }
+        else if (v.LaudoNome is not null)
         {
             <p><a href="@($"locacao/vistoria/{v.Id}/laudo")" download>@v.LaudoNome</a></p>
         }
         else { <p class="vazio">Laudo ainda não enviado.</p> }
         @if (PodeEditar && v.Status != StatusVistoria.CANCELADA)
         {
-            @if (Servico.DriveHabilitado)
-            {
-                <label class="btn-ghost">
-                    @(v.LaudoNome is null ? "Enviar laudo (PDF)" : "Trocar laudo")
-                    <InputFile OnChange="EnviarLaudo" class="oculto" accept=".pdf,application/pdf" disabled="@Ocupado" />
-                </label>
-                <p class="pequeno mudo">Vai para a subpasta "Vistorias" da pasta do contrato no Drive.</p>
-            }
-            else { <p class="pequeno mudo">Google Drive não configurado: o laudo não pode ser enviado.</p> }
+            <div class="acoes-topo">
+                @if (Servico.DriveHabilitado)
+                {
+                    <label class="btn-ghost">
+                        @(v.LaudoNome is null ? "Enviar laudo (PDF)" : "Trocar laudo")
+                        <InputFile OnChange="EnviarLaudo" class="oculto" accept=".pdf,application/pdf" disabled="@Ocupado" />
+                    </label>
+                }
+                <ColarLinkDrive Atual="@v.LaudoLink" AoSalvar="SalvarLinkLaudo" Desabilitado="@Ocupado" Rotulo="Link do laudo no Google Drive" />
+            </div>
+            <p class="pequeno mudo">
+                @(Servico.DriveHabilitado ? "O envio vai para a subpasta \"Vistorias\" da pasta do contrato no Drive (até 25 MB). " : "")
+                Laudo maior: suba no Drive e cole o link.
+            </p>
         }
     </section>
 
@@ -203,7 +213,8 @@ else
                     </tbody>
                 </table>
             </div>
-            @if (en.LaudoNome is not null) { <p class="pequeno"><a href="@($"locacao/vistoria/{en.Id}/laudo")" download>Laudo de entrada: @en.LaudoNome</a></p> }
+            @if (en.LaudoLink is { } el) { <p class="pequeno"><a href="@el" target="_blank" rel="noopener">Laudo de entrada: @en.LaudoNome</a></p> }
+            else if (en.LaudoNome is not null) { <p class="pequeno"><a href="@($"locacao/vistoria/{en.Id}/laudo")" download>Laudo de entrada: @en.LaudoNome</a></p> }
             @if (en.Pendencias.Count > 0)
             {
                 <p class="pequeno">Já apontado na entrada (não é dano novo):</p>
@@ -478,6 +489,19 @@ else
             await Carregar();
             Sucesso = "Laudo enviado ao Drive.";
         }
+    }
+
+    private async Task<bool> SalvarLinkLaudo(string? link)
+    {
+        // chamado pelo ColarLinkDrive (Func, não EventCallback): a tela precisa se redesenhar sozinha
+        try
+        {
+            if (!await Executar(() => Servico.VincularLaudoAsync(Usuario, Id, link))) return false;
+            await Carregar();
+            Sucesso = link is null ? "Link do laudo removido." : "Link do laudo salvo.";
+            return true;
+        }
+        finally { StateHasChanged(); }
     }
 
     private void AbrirCusto()

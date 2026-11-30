@@ -44,7 +44,7 @@ public sealed class VistoriaService(IDbContextFactory<InovabensDb> fabrica, Audi
                 Abertas = db.PendenciasVistoria.Count(p => p.VistoriaId == v.Id && p.Status == StatusPendenciaVistoria.ABERTA),
             }).ToListAsync();
         return [.. linhas.Select(x => new VistoriaLinha(x.v.Id, x.v.Codigo, x.v.Tipo, x.v.Status, x.v.ContratoId, ContratoLocacao.CodigoDe(x.Contrato),
-            x.Imovel, x.Empresa, x.v.AgendadaPara, x.v.RealizadaEm, x.v.LaudoDriveId is not null, x.Abertas, x.v.PrazoContestacao, x.v.AceiteEm,
+            x.Imovel, x.Empresa, x.v.AgendadaPara, x.v.RealizadaEm, x.v.LaudoDriveId is not null || x.v.LaudoLink is not null, x.Abertas, x.v.PrazoContestacao, x.v.AceiteEm,
             x.v.ContestadaEm))];
     }
 
@@ -63,7 +63,7 @@ public sealed class VistoriaService(IDbContextFactory<InovabensDb> fabrica, Audi
         foreach (var a in await db.Vistorias.AsNoTracking()
                      .Where(x => x.ContratoId == c.Id && x.Id != v.Id && x.Status == StatusVistoria.REALIZADA && x.RealizadaEm <= (v.RealizadaEm ?? DateOnly.MaxValue))
                      .OrderBy(x => x.RealizadaEm).ToListAsync())
-            anteriores.Add(new VistoriaResumo(a.Id, a.Codigo, a.Tipo, a.RealizadaEm, a.LeituraAgua, a.LeituraLuz, a.LeituraGas, a.Chaves, a.LaudoNome,
+            anteriores.Add(new VistoriaResumo(a.Id, a.Codigo, a.Tipo, a.RealizadaEm, a.LeituraAgua, a.LeituraLuz, a.LeituraGas, a.Chaves, a.LaudoNome, a.LaudoLink,
                 await Pendencias(db, a.Id)));
         var abatido = await db.ManutencaoAbatimentos.Where(a => a.VistoriaId == id
                 && db.FaturaLocacaoPagamentos.Any(p => p.Id == a.PagamentoId && p.EstornadoEm == null))
@@ -257,8 +257,37 @@ public sealed class VistoriaService(IDbContextFactory<InovabensDb> fabrica, Audi
             return await armazenamento.EnviarAsync(pasta, arquivo, s, contentType);
         });
         v.LaudoNome = arquivo;
+        v.LaudoLink = null; // o arquivo enviado passa a ser o laudo ligado
         v.AtualizadoEm = DateTime.UtcNow;
         audit.Registrar(db, u.Id, "vistorias", v.Id, "LAUDO", depois: new { arquivo });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Laudo acima de 25 MB: o usuário sobe no Drive e cola o link, que passa a ser o laudo ligado
+    /// (o arquivo enviado antes continua no Drive). Link vazio desliga o link.
+    /// </summary>
+    public async Task VincularLaudoAsync(UsuarioAtual u, Guid id, string? link)
+    {
+        u.Exigir(P.LocacaoEditar);
+        await using var db = await fabrica.CreateDbContextAsync();
+        var v = await Vistoria(db, u, id);
+        if (v.Status == StatusVistoria.CANCELADA) throw new RegraNegocioException("_", "Vistoria cancelada.");
+        var antes = v.LaudoLink;
+        if (Texto.Limpo(link) is null)
+        {
+            if (v.LaudoLink is null) return;
+            v.LaudoLink = null;
+            v.LaudoNome = v.LaudoDriveId is null ? null : v.LaudoNome;
+        }
+        else
+        {
+            v.LaudoLink = LinkDrive.Validar(link, "link");
+            v.LaudoDriveId = null;
+            v.LaudoNome = $"{v.Codigo} - Laudo de {Texto.Rotulo(v.Tipo).ToLowerInvariant()}{(v.RealizadaEm is { } d ? $" - {d:dd-MM-yyyy}" : "")} (link do Drive)";
+        }
+        v.AtualizadoEm = DateTime.UtcNow;
+        audit.Registrar(db, u.Id, "vistorias", v.Id, "LAUDO_LINK", antes: new { link = antes }, depois: new { link = v.LaudoLink });
         await db.SaveChangesAsync();
     }
 

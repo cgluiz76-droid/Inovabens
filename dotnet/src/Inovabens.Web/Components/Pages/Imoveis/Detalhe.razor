@@ -100,6 +100,10 @@ else
         {
             <button class="aba @(aba == Aba.Chaves ? "ativa" : "")" @onclick="() => aba = Aba.Chaves">Chaves</button>
         }
+        @if (Usuario.Pode(Permissoes.LocacaoVer) && detalhe.Dados.Finalidade != FinalidadeImovel.VENDA)
+        {
+            <button class="aba @(aba == Aba.Locacao ? "ativa" : "")" @onclick="() => aba = Aba.Locacao">Locação</button>
+        }
         <button class="aba @(aba == Aba.Redes ? "ativa" : "")" @onclick="() => aba = Aba.Redes">Redes sociais</button>
         <button class="aba @(aba == Aba.Pagina ? "ativa" : "")" @onclick="() => aba = Aba.Pagina">Página</button>
     </div>
@@ -150,6 +154,10 @@ else
     {
         <ChavesAba ImovelId="Id" />
     }
+    else if (aba == Aba.Locacao && Usuario.Pode(Permissoes.LocacaoVer))
+    {
+        <DocumentosLocacaoAba ImovelId="Id" />
+    }
     else if (aba == Aba.Redes)
     {
         <RedesSociaisAba Detalhe="detalhe" />
@@ -176,7 +184,7 @@ else
 }
 
 @code {
-    private enum Aba { Ficha, Financeiro, Investimento, Regularizacao, Memorandos, Agenda, Interessados, Chaves, Redes, Pagina, Lotes }
+    private enum Aba { Ficha, Financeiro, Investimento, Regularizacao, Memorandos, Agenda, Interessados, Chaves, Redes, Pagina, Lotes, Locacao }
 
     [Parameter] public Guid Id { get; set; }
     /// <summary>?aba=lancamentos abre direto nos Lançamentos Financeiros (link da tela de títulos em atraso).</summary>
@@ -202,6 +210,7 @@ else
         if (AbaInicial == "lancamentos" && Usuario.Pode(Permissoes.FinanceiroVer)) aba = Aba.Financeiro;
         if (AbaInicial == "chaves" && Usuario.Pode(Permissoes.ChavesVer)) aba = Aba.Chaves;
         if (AbaInicial == "pagina") aba = Aba.Pagina;
+        if (AbaInicial == "locacao" && Usuario.Pode(Permissoes.LocacaoVer)) aba = Aba.Locacao;
         if (AbaInicial == "lotes") aba = Aba.Lotes;
         if (AbaInicial == "investimento" && Usuario.Pode(Permissoes.FinanceiroInvestimento)) aba = Aba.Investimento;
     }

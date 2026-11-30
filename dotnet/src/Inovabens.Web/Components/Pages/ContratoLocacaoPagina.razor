@@ -181,6 +181,12 @@ else
             Contrato preenchido com os dados acima a partir de um modelo Word. Modelos próprios: Administração → Modelos.
             @(Documentos.DriveHabilitado ? "A pasta do contrato fica em \"08 - Locação\" no Drive do imóvel; renovações e aditivos usam a mesma." : "")
         </p>
+        @if (c.ContratoLink is { } cl)
+        {
+            @* contrato assinado subido direto no Drive (arquivo grande): fica no contrato e aparece no imóvel *@
+            <p>Contrato assinado: <a href="@LinkDrive.Download(cl)" target="_blank" rel="noopener">Baixar</a>
+                · <a href="@cl" target="_blank" rel="noopener">Abrir no Drive</a></p>
+        }
         <div class="acoes-topo">
             <select class="input" @bind="modeloContrato" aria-label="Modelo do contrato">
                 @foreach (var m in modelosContrato)
@@ -202,6 +208,11 @@ else
                     @(Ocupado ? "Enviando…" : "Enviar arquivo à pasta")
                     <InputFile OnChange="EnviarArquivo" class="oculto" disabled="@Ocupado" />
                 </label>
+            }
+            @if (PodeEditar)
+            {
+                <ColarLinkDrive Atual="@c.ContratoLink" AoSalvar="SalvarLinkContrato" Desabilitado="@Ocupado"
+                                Rotulo="Link do contrato assinado no Google Drive" />
             }
             @if (PodeEditar && d.Faturas.Any(x => x.Saldo > 0 && x.Vencimento < DatasBR.Hoje()))
             {
@@ -948,6 +959,20 @@ else
             await Carregar();
             Sucesso = $"{r!.Nome} enviado para a pasta do contrato.";
         }
+    }
+
+    /// <summary>Contrato assinado acima de 25 MB: link do arquivo subido direto no Drive.</summary>
+    private async Task<bool> SalvarLinkContrato(string? link)
+    {
+        // chamado pelo ColarLinkDrive (Func, não EventCallback): a tela precisa se redesenhar sozinha
+        try
+        {
+            if (!await Executar(() => Documentos.VincularContratoAsync(Usuario, Id, link))) return false;
+            await Carregar();
+            Sucesso = link is null ? "Link do contrato assinado removido." : "Link do contrato assinado salvo.";
+            return true;
+        }
+        finally { StateHasChanged(); }
     }
 
     private async Task AbrirAcordo()

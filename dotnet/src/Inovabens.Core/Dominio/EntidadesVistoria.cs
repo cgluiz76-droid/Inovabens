@@ -32,6 +32,8 @@ public class Vistoria
     public int? Chaves { get; set; }
     public string? LaudoDriveId { get; set; }
     public string? LaudoNome { get; set; }
+    /// <summary>Laudo grande demais para enviar (acima de 25 MB): o usuário sobe no Drive e cola o link (migração 0056).</summary>
+    public string? LaudoLink { get; set; }
     public DateOnly? PrazoContestacao { get; set; }
     public DateOnly? AceiteEm { get; set; }
     public string? Contestacao { get; set; }

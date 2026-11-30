@@ -73,4 +73,44 @@ public class LocacaoListasTests : IAsyncLifetime
         await S<ManutencaoService>().ListarAsync(admin, new FiltroChamados(SoAbertos: false, Termo: "MAN-0001"));
         await S<ManutencaoService>().ListarAsync(admin, new FiltroChamados(SoAbertos: false, Termo: "vazamento"));
     }
+
+    [Fact]
+    public async Task Laudo_e_contrato_por_link_do_drive_aparecem_no_imovel()
+    {
+        var admin = await Admin();
+        var imovel = await Imovel(admin, FinalidadeImovel.LOCACAO, SituacaoImovel.DISPONIVEL);
+        var loc = S<LocacaoService>();
+        var form = await loc.NovoParaImovelAsync(admin, imovel);
+        form.Inicio = DatasBR.Hoje();
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Inquilino") }), Papel = PapelContratoLocacao.LOCATARIO });
+        var contrato = await loc.CriarAsync(admin, form);
+        var docs = S<LocacaoDocumentosService>();
+        var vist = S<VistoriaService>();
+        var vistoria = await vist.CriarAsync(admin, new VistoriaForm { ContratoId = contrato, Tipo = TipoVistoria.ENTRADA });
+
+        // só link do Google Drive (não vira porta para outro site)
+        await Assert.ThrowsAsync<RegraNegocioException>(() => docs.VincularContratoAsync(admin, contrato, "https://exemplo.com/contrato.pdf"));
+        await Assert.ThrowsAsync<RegraNegocioException>(() => vist.VincularLaudoAsync(admin, vistoria, "http://drive.google.com/file/d/abcdefghijkl/view"));
+
+        const string linkContrato = "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing";
+        const string linkLaudo = "https://drive.google.com/open?id=1ZyXwVuTsRqPoNm";
+        await docs.VincularContratoAsync(admin, contrato, linkContrato);
+        await vist.VincularLaudoAsync(admin, vistoria, linkLaudo);
+
+        var noImovel = Assert.Single(await docs.DoImovelAsync(admin, imovel));
+        Assert.Equal(linkContrato, noImovel.ContratoLink);
+        var laudo = Assert.Single(noImovel.Laudos);
+        Assert.Equal(linkLaudo, laudo.Link);
+        Assert.Contains("Laudo de entrada", laudo.Nome);
+        Assert.Single((await vist.ListarAsync(admin, contrato)), x => x.TemLaudo);
+        Assert.Equal("https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOp", LinkDrive.Download(linkContrato));
+        Assert.Equal("https://drive.google.com/uc?export=download&id=1ZyXwVuTsRqPoNm", LinkDrive.Download(linkLaudo));
+
+        // link vazio remove
+        await docs.VincularContratoAsync(admin, contrato, " ");
+        await vist.VincularLaudoAsync(admin, vistoria, null);
+        noImovel = Assert.Single(await docs.DoImovelAsync(admin, imovel));
+        Assert.Null(noImovel.ContratoLink);
+        Assert.Empty(noImovel.Laudos);
+    }
 }

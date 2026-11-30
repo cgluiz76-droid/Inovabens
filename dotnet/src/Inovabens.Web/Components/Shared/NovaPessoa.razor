@@ -44,8 +44,12 @@
     /// <summary>Recebe a pessoa criada: a tela recarrega a lista e já a deixa selecionada.</summary>
     [Parameter] public EventCallback<Opcao> AoCriar { get; set; }
     [Parameter] public EventCallback AoFechar { get; set; }
+    /// <summary>Nome já digitado na tela de origem (não achado na lista), para não digitar de novo.</summary>
+    [Parameter] public string? Nome { get; set; }
 
     private readonly PessoaForm form = new();
+
+    protected override void OnInitialized() => form.NomeRazao = Nome?.Trim() ?? "";
 
     private async Task Salvar()
     {

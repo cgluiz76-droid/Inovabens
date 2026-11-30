@@ -48,6 +48,13 @@ public sealed record AcordoCalculo(IReadOnlyList<(string Referencia, decimal Sal
 /// <summary>Documento gerado e onde ficou guardado no Drive (null se o Drive não está configurado).</summary>
 public sealed record DocumentoSalvo(string Nome, string? LinkPasta);
 
+/// <summary>Documentos de um contrato de locação, vistos no imóvel.</summary>
+public sealed record DocumentosContratoImovel(Guid ContratoId, string ContratoCodigo, StatusContratoLocacao Status, DateOnly Inicio, DateOnly Fim,
+    string? ContratoLink, string? LinkPasta, IReadOnlyList<LaudoImovel> Laudos);
+
+/// <summary>Laudo de vistoria: arquivo enviado ao Drive (<see cref="Link"/> null, baixa pelo sistema) ou link colado.</summary>
+public sealed record LaudoImovel(Guid VistoriaId, string Codigo, TipoVistoria Tipo, DateOnly? RealizadaEm, string Nome, string? Link);
+
 /// <summary>
 /// Documentos da locação: modelos Word de contrato e de acordo (o sistema cria um "padrão" de cada; o administrador envia
 /// outros em Administração → Modelos), marcadores {{campo}} com os dados do contrato e pasta do contrato no Drive:
@@ -228,6 +235,48 @@ public sealed class LocacaoDocumentosService(IDbContextFactory<InovabensDb> fabr
         if (conteudo.Length == 0) throw new RegraNegocioException("arquivo", "Arquivo vazio.");
         if (conteudo.Length > ImoveisService.TamanhoMaximoArquivo) throw new RegraNegocioException("arquivo", "Arquivo acima de 25 MB.");
         return await GuardarAsync(u, contratoId, Path.GetFileName(nome), conteudo, contentType, "Arquivo enviado para o Drive");
+    }
+
+    /// <summary>
+    /// Contrato assinado acima de 25 MB: o usuário sobe no Drive e cola o link, que fica no contrato (e aparece no imóvel).
+    /// Link vazio remove. Fica registrado no histórico do contrato.
+    /// </summary>
+    public async Task VincularContratoAsync(UsuarioAtual u, Guid contratoId, string? link)
+    {
+        u.Exigir(P.LocacaoEditar);
+        await using var db = await fabrica.CreateDbContextAsync();
+        var c = await db.ContratosLocacao.SingleOrDefaultAsync(x => x.Id == contratoId && db.Imoveis.VisiveisPara(u).Any(i => i.Id == x.ImovelId))
+            ?? throw new NaoEncontradoException("Contrato não encontrado.");
+        var novo = Texto.Limpo(link) is null ? null : LinkDrive.Validar(link, "link");
+        if (novo == c.ContratoLink) return;
+        var antes = c.ContratoLink;
+        c.ContratoLink = novo;
+        c.AtualizadoPor = u.Id;
+        c.AtualizadoEm = DateTime.UtcNow;
+        db.ContratoLocacaoHistorico.Add(new ContratoLocacaoHistorico
+        {
+            ContratoId = contratoId, Tipo = TipoHistoricoLocacao.DOCUMENTO, Data = DatasBR.Hoje(), CriadoPor = u.Id,
+            Descricao = novo is null ? "Link do contrato assinado removido" : "Contrato assinado vinculado por link do Drive",
+        });
+        audit.Registrar(db, u.Id, "contratos_locacao", contratoId, "CONTRATO_LINK", antes: new { link = antes }, depois: new { link = novo });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Contratos de locação do imóvel com o contrato assinado e os laudos de vistoria (arquivo no Drive ou link).</summary>
+    public async Task<IReadOnlyList<DocumentosContratoImovel>> DoImovelAsync(UsuarioAtual u, Guid imovelId)
+    {
+        u.Exigir(P.LocacaoVer);
+        await using var db = await fabrica.CreateDbContextAsync();
+        var contratos = await db.ContratosLocacao.AsNoTracking()
+            .Where(c => c.ImovelId == imovelId && c.Status != StatusContratoLocacao.CANCELADO && db.Imoveis.VisiveisPara(u).Any(i => i.Id == c.ImovelId))
+            .OrderByDescending(c => c.Inicio).ToListAsync();
+        var ids = contratos.Select(c => c.Id).ToList();
+        var vistorias = await db.Vistorias.AsNoTracking()
+            .Where(v => ids.Contains(v.ContratoId) && (v.LaudoDriveId != null || v.LaudoLink != null))
+            .OrderBy(v => v.RealizadaEm).ToListAsync();
+        return [.. contratos.Select(c => new DocumentosContratoImovel(c.Id, c.Codigo, c.Status, c.Inicio, c.Fim, c.ContratoLink, LinkPasta(c),
+            [.. vistorias.Where(v => v.ContratoId == c.Id)
+                .Select(v => new LaudoImovel(v.Id, v.Codigo, v.Tipo, v.RealizadaEm, v.LaudoNome ?? v.Codigo, v.LaudoLink))]))];
     }
 
     private async Task<DocumentoSalvo> GuardarAsync(UsuarioAtual u, Guid contratoId, string nome, byte[] conteudo, string tipo, string acao)

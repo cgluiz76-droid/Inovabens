@@ -126,6 +126,11 @@
                             <td>
                                 <input class="input" list="locacao-pessoas" value="@NomeDe(p)" placeholder="Digite o nome"
                                        @onchange="e => EscolherPessoa(p, e.Value?.ToString())" />
+                                @if (p.PessoaId is null)
+                                {
+                                    @* não achou na lista: cadastra sem sair do contrato *@
+                                    <button type="button" class="btn-link pequeno" @onclick="() => novaPessoaPara = p">+ Cadastrar pessoa</button>
+                                }
                             </td>
                             <td class="num">
                                 @if (p.Papel == PapelContratoLocacao.LOCADOR)
@@ -144,8 +149,8 @@
         </datalist>
         <p class="pequeno mudo">
             <button type="button" class="btn-ghost mini" @onclick="() => Form.Partes.Add(new ParteForm { Papel = PapelContratoLocacao.LOCATARIO })">+ Parte</button>
-            Os locadores vêm dos proprietários do imóvel; os percentuais precisam somar 100%. Quem não está na lista precisa ser
-            cadastrado antes em Pessoas.
+            Os locadores vêm dos proprietários do imóvel; os percentuais precisam somar 100%. Quem não está na lista pode ser
+            cadastrado aqui mesmo ("+ Cadastrar pessoa"); os demais dados ficam para depois, em Pessoas.
         </p>
 
         @if (Form.Modalidade == ModalidadeLocacao.ADMINISTRACAO)
@@ -185,6 +190,13 @@
     </EditForm>
 </Modal>
 
+@* fora do formulário do contrato (formulário dentro de formulário não funciona) *@
+@if (novaPessoaPara is { } parte)
+{
+    <NovaPessoa Titulo="@($"Nova pessoa ({Texto.Rotulo(parte.Papel).ToLowerInvariant()})")"
+                Nome="@parte.PessoaNome" AoCriar="PessoaCriada" AoFechar="() => novaPessoaPara = null" />
+}
+
 @code {
     [Parameter, EditorRequired] public ContratoForm Form { get; set; } = default!;
     [Parameter] public Guid? EditandoId { get; set; }
@@ -197,6 +209,7 @@
     private IReadOnlyList<Opcao> pessoas = [];
     private readonly Dictionary<Guid, string> nomes = [];
     private string? ErroPartes;
+    private ParteForm? novaPessoaPara;
 
     private string ImovelId
     {
@@ -224,7 +237,21 @@
         p.PessoaId = achada?.Id;
         p.PessoaNome = achada?.Nome ?? nome;
         if (achada is null && !string.IsNullOrWhiteSpace(nome))
-            ErroPartes = $"\"{nome}\" não está no cadastro de pessoas. Escolha um nome da lista ou cadastre em Pessoas.";
+            ErroPartes = $"\"{nome}\" não está no cadastro de pessoas. Escolha um nome da lista ou clique em \"+ Cadastrar pessoa\".";
+    }
+
+    /// <summary>Pessoa cadastrada no pop-up: entra na lista e já fica escolhida na parte.</summary>
+    private void PessoaCriada(Opcao nova)
+    {
+        pessoas = [.. pessoas, nova];
+        nomes[nova.Id] = nova.Nome;
+        if (novaPessoaPara is { } p)
+        {
+            p.PessoaId = nova.Id;
+            p.PessoaNome = nova.Nome;
+        }
+        novaPessoaPara = null;
+        ErroPartes = null;
     }
 
     private async Task Salvar()

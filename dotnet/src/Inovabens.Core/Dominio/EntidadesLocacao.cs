@@ -82,6 +82,8 @@ public class ContratoLocacao
     public RespostaPreferencia? PreferenciaResposta { get; set; }
     /// <summary>Subpasta do contrato em "08 - Locação" (renovações e aditivos ficam na mesma).</summary>
     public string? DrivePastaId { get; set; }
+    /// <summary>Link do contrato assinado no Drive (arquivo grande, subido pelo usuário; migração 0056).</summary>
+    public string? ContratoLink { get; set; }
     /// <summary>Conserto por conta do locador até este valor dispensa a aprovação do proprietário (migração 0049).</summary>
     public decimal LimiteManutencao { get; set; }
     /// <summary>Link para o inquilino abrir chamado de manutenção sem login.</summary>

@@ -97,7 +97,7 @@ public sealed record PendenciaLinha(Guid Id, string? Comodo, string Descricao, R
 
 /// <summary>Vistoria anterior do contrato (a de entrada, para comparar com a de saída).</summary>
 public sealed record VistoriaResumo(Guid Id, string Codigo, TipoVistoria Tipo, DateOnly? RealizadaEm, string? LeituraAgua, string? LeituraLuz,
-    string? LeituraGas, int? Chaves, string? LaudoNome, IReadOnlyList<PendenciaLinha> Pendencias);
+    string? LeituraGas, int? Chaves, string? LaudoNome, string? LaudoLink, IReadOnlyList<PendenciaLinha> Pendencias);
 
 public sealed record VistoriaDetalhe(Vistoria Vistoria, string ImovelCodigo, string ImovelEndereco, string ContratoCodigo,
     ModalidadeLocacao Modalidade, StatusContratoLocacao ContratoStatus, string? EmpresaNome, string? EmpresaTelefone, string? LocatarioNome,
