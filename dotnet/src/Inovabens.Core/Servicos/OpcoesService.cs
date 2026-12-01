@@ -61,6 +61,24 @@ public sealed class OpcoesService(IDbContextFactory<InovabensDb> fabrica)
             .ToListAsync();
     }
 
+    /// <summary>
+    /// Imóveis que podem entrar em temporada: disponíveis e sem contrato de locação, inclusive os só à venda
+    /// (aluga por dias enquanto não vende; a finalidade continua Venda e não aparece como aluguel no site/portais).
+    /// </summary>
+    public async Task<IReadOnlyList<Opcao>> ImoveisParaTemporadaAsync(UsuarioAtual u)
+    {
+        if (!u.Pode(Dominio.Permissoes.ImoveisVer)) return [];
+        await using var db = await fabrica.CreateDbContextAsync();
+        var ocupados = db.ContratosLocacao
+            .Where(c => c.Status == Dominio.StatusContratoLocacao.ATIVO || c.Status == Dominio.StatusContratoLocacao.RASCUNHO)
+            .Select(c => c.ImovelId);
+        return await db.Imoveis.AsNoTracking().Where(i => i.ExcluidoEm == null).VisiveisPara(u)
+            .Where(i => i.Situacao == Dominio.SituacaoImovel.DISPONIVEL && !ocupados.Contains(i.Id))
+            .OrderBy(i => i.Codigo)
+            .Select(i => new Opcao(i.Id, i.Codigo + " · " + i.Titulo))
+            .ToListAsync();
+    }
+
     /// <summary>Imóveis visíveis ao usuário com a situação, para filtrar por situação na própria tela (Agenda).</summary>
     public async Task<IReadOnlyList<OpcaoImovel>> ImoveisComSituacaoAsync(UsuarioAtual u)
     {

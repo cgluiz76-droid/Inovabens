@@ -58,7 +58,7 @@ public sealed class TemporadaService(
         return [.. cfgs.Select(c => new TemporadaImovelLinha(c.ImovelId, c.Imovel!.Codigo, c.Imovel.Titulo, c.Ativo, c.Modalidade, c.Diaria,
             c.ComissaoPct, Url($"temporada/ical/{c.IcalToken}.ics"),
             [.. cals.Where(x => x.ImovelId == c.ImovelId).Select(x => new CalendarioLinha(x.Id, x.Origem, x.Url, x.UltimaSincronizacao, x.Erro))],
-            futuras.GetValueOrDefault(c.ImovelId)))];
+            futuras.GetValueOrDefault(c.ImovelId), c.Imovel.Finalidade == FinalidadeImovel.VENDA, Encerrado(c.Imovel.Situacao)))];
     }
 
     /// <summary>Configuração do imóvel; sem configuração ainda, uma sugestão (diária = aluguel/30).</summary>
@@ -265,6 +265,8 @@ public sealed class TemporadaService(
         await using var db = await fabrica.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync();
         var c = await Config(db, u, form.ImovelId ?? Guid.Empty);
+        if (await db.Imoveis.AnyAsync(i => i.Id == c.ImovelId && (i.Situacao == SituacaoImovel.VENDIDO || i.Situacao == SituacaoImovel.ARQUIVADO)))
+            throw new RegraNegocioException(nameof(form.ImovelId), "Imóvel vendido ou arquivado: não aceita reserva nova.");
         await Travar(db, c.ImovelId);
         var r = new TemporadaReserva { ImovelId = c.ImovelId, CriadoPor = u.Id, Status = StatusReserva.CONFIRMADA };
         await Aplicar(db, r, c, form);
@@ -684,7 +686,7 @@ public sealed class TemporadaService(
     public async Task<TemporadaPublica?> PublicaAsync(Guid imovelId, ImovelDetalhe detalhe, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync();
-        var c = await db.TemporadaImoveis.AsNoTracking().SingleOrDefaultAsync(x => x.ImovelId == imovelId && x.Ativo, ct);
+        var c = await Publicos(db).AsNoTracking().SingleOrDefaultAsync(x => x.ImovelId == imovelId, ct);
         if (c is null) return null;
         var hoje = DatasBR.Hoje();
         var ate = hoje.AddMonths(6);
@@ -700,8 +702,15 @@ public sealed class TemporadaService(
     public async Task<bool> AtivoAsync(Guid imovelId, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync();
-        return await db.TemporadaImoveis.AnyAsync(x => x.ImovelId == imovelId && x.Ativo, ct);
+        return await Publicos(db).AnyAsync(x => x.ImovelId == imovelId, ct);
     }
+
+    /// <summary>Vendido ou arquivado: sai do site e não recebe reserva nova (as já feitas seguem).</summary>
+    private static bool Encerrado(SituacaoImovel s) => s is SituacaoImovel.VENDIDO or SituacaoImovel.ARQUIVADO;
+
+    /// <summary>Temporada ativa de imóvel que continua na carteira (o site só oferece estes).</summary>
+    private static IQueryable<TemporadaImovel> Publicos(InovabensDb db) => db.TemporadaImoveis.Where(x => x.Ativo
+        && x.Imovel!.Situacao != SituacaoImovel.VENDIDO && x.Imovel.Situacao != SituacaoImovel.ARQUIVADO && x.Imovel.ExcluidoEm == null);
 
     /// <summary>Pedido do visitante: vira reserva PEDIDO (não bloqueia datas) e avisa a equipe no sino. Devolve o código.</summary>
     public async Task<string?> PedidoAsync(Guid imovelId, PedidoReservaForm form, CancellationToken ct = default)
@@ -709,7 +718,7 @@ public sealed class TemporadaService(
         if (!string.IsNullOrEmpty(form.Site)) return "ok"; // robô: finge que deu certo
         Validacao.Validar(form);
         await using var db = await fabrica.CreateDbContextAsync();
-        var c = await db.TemporadaImoveis.AsNoTracking().Include(x => x.Imovel).SingleOrDefaultAsync(x => x.ImovelId == imovelId && x.Ativo, ct);
+        var c = await Publicos(db).AsNoTracking().Include(x => x.Imovel).SingleOrDefaultAsync(x => x.ImovelId == imovelId, ct);
         if (c is null) return null;
         var hoje = DatasBR.Hoje();
         var entrada = form.Entrada!.Value;

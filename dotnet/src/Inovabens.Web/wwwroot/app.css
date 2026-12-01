@@ -1357,17 +1357,16 @@ fieldset.recebimentos { margin-top: var(--e-4); }
 .reserva-FINALIZADA { background: var(--ouro-fundo); color: var(--ouro-texto); border-color: var(--ouro-borda); }
 .reserva-FECHADA, .reserva-CANCELADA { background: var(--neutro-fundo); color: var(--mudo); border-color: var(--borda); }
 /* grade do mês: uma linha por imóvel, uma coluna por noite; a primeira coluna fica presa ao rolar */
-.tabela.calendario-temporada { border-collapse: separate; border-spacing: 2px; width: 100%; }
-.tabela.calendario-temporada th, .tabela.calendario-temporada td { padding: 0; min-width: 1.45rem; height: 2rem; text-align: center; font-size: .75rem; border: 0; }
-.tabela.calendario-temporada thead th { padding: 2px 0; line-height: 1.1; text-transform: none; letter-spacing: 0; }
-.calendario-temporada th:first-child { position: sticky; left: 0; z-index: 1; background: var(--superficie); text-align: left; padding-inline: var(--e-2); }
-.calendario-temporada .fds { background: var(--superficie-2); }
-.calendario-temporada .hoje { box-shadow: inset 0 -3px 0 var(--ouro); }
-.calendario-temporada td.livre { background: var(--superficie-2); border-radius: 4px; }
-.calendario-temporada td.ocupado { border-radius: 0; border: 0; }
-.calendario-temporada td.ocupado.inicio { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
-.calendario-temporada td a { display: block; width: 100%; height: 100%; line-height: 2rem; color: inherit; font-weight: 700; text-decoration: none; }
-.dia-livre { display: block; width: 100%; height: 2rem; border: 0; background: transparent; cursor: pointer; border-radius: 4px; }
+/* calendário da temporada: um mês por imóvel, semanas de domingo a sábado */
+.calendarios-temporada { display: flex; flex-wrap: wrap; gap: var(--e-5); }
+.mes-temporada { flex: 0 1 20rem; min-width: 0; }
+.mes-temporada h3 { margin: 0 0 var(--e-2); font-size: 1rem; }
+.grade-mes { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.grade-mes .dia-semana { font-size: .75rem; color: var(--mudo); padding-block: var(--e-1); }
+.grade-mes .dia { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; border-radius: 50%; font-size: .9rem; font-weight: 600; color: inherit; text-decoration: none; border: 1px solid transparent; }
+.grade-mes .dia.hoje { box-shadow: inset 0 0 0 2px var(--ouro); }
+.grade-mes .dia.ocupado { font-weight: 700; }
+.dia-livre { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 50%; }
 .dia-livre:hover, .dia-livre:focus-visible { background: var(--acento-suave); }
 .legenda-temporada .badge { margin-right: var(--e-1); }
 .mini-input { display: inline-block; width: 8rem; padding-block: 2px; }

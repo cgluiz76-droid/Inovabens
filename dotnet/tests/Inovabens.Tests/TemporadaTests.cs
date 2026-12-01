@@ -96,6 +96,37 @@ public class TemporadaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Imovel_a_venda_pode_ser_alugado_por_temporada_ate_ser_vendido()
+    {
+        var admin = await Admin();
+        var imovel = await S<ImoveisService>().CriarAsync(admin, new ImovelForm
+        {
+            NomeDrive = Unico("Venda"), Titulo = Unico("Apto à venda"), Tipo = "apartamento",
+            Finalidade = FinalidadeImovel.VENDA, Situacao = SituacaoImovel.DISPONIVEL, PrecoVenda = 500000,
+        });
+        var opcoes = S<OpcoesService>();
+        Assert.DoesNotContain(await opcoes.ImoveisParaLocacaoAsync(admin), o => o.Id == imovel); // locação comum, não
+        Assert.Contains(await opcoes.ImoveisParaTemporadaAsync(admin), o => o.Id == imovel);     // temporada, sim
+
+        var t = S<TemporadaService>();
+        await t.SalvarConfigAsync(admin, imovel, new TemporadaConfigForm { Diaria = 300, MinimoNoites = 2, HospedesMax = 4 });
+        Assert.True(await t.AtivoAsync(imovel));
+        var linha = Assert.Single(await t.ImoveisAsync(admin), i => i.ImovelId == imovel);
+        Assert.True(linha.AVenda);
+        var sexta = Sexta();
+        await t.CriarAsync(admin, new ReservaForm { ImovelId = imovel, HospedeNome = "Hóspede", Entrada = sexta, Saida = sexta.AddDays(2) });
+
+        // vendeu: sai do site e não aceita reserva nova (a já feita continua)
+        await using (var db = await S<IDbContextFactory<InovabensDb>>().CreateDbContextAsync())
+            await db.Imoveis.Where(i => i.Id == imovel).ExecuteUpdateAsync(x => x.SetProperty(i => i.Situacao, SituacaoImovel.VENDIDO));
+        Assert.False(await t.AtivoAsync(imovel));
+        Assert.True(Assert.Single(await t.ImoveisAsync(admin), i => i.ImovelId == imovel).Encerrado);
+        await Assert.ThrowsAsync<RegraNegocioException>(() => t.CriarAsync(admin, new ReservaForm
+            { ImovelId = imovel, HospedeNome = "Outro", Entrada = sexta.AddDays(7), Saida = sexta.AddDays(9) }));
+        Assert.Single(await t.ReservasAsync(admin, imovel));
+    }
+
+    [Fact]
     public async Task Reserva_recebe_e_fecha_com_comissao_repasse_limpeza_e_caucao()
     {
         var (admin, imovel, dono, conta) = await Cenario();

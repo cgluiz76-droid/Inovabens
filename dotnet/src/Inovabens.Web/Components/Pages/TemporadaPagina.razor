@@ -58,7 +58,9 @@ else if (Aba == "imoveis")
                         {
                             <tr>
                                 <td><a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a> <span class="pequeno mudo">@i.Titulo</span>
-                                    @if (!i.Ativo) { <span class="badge">pausado</span> }</td>
+                                    @if (!i.Ativo) { <span class="badge">pausado</span> }
+                                    @if (i.Encerrado) { <span class="badge badge-alerta" title="Vendido ou arquivado: saiu do site e não aceita reserva nova; as já feitas continuam">vendido/arquivado</span> }
+                                    else if (i.AVenda) { <span class="badge" title="Só à venda: aluga por temporada enquanto não vende">à venda</span> }</td>
                                 <td>@Texto.Rotulo(i.Modalidade)</td>
                                 <td class="num">@Texto.Moeda(i.Diaria)</td>
                                 <td class="num">@(i.Modalidade == ModalidadeLocacao.ADMINISTRACAO ? $"{i.ComissaoPct:0.##}%" : "—")</td>
@@ -165,47 +167,38 @@ else
         else
         {
             var dias = Enumerable.Range(0, DateTime.DaysInMonth(mes.Year, mes.Month)).Select(n => mes.AddDays(n)).ToList();
-            <div class="tabela-container">
-                <table class="tabela calendario-temporada">
-                    <thead>
-                        <tr>
-                            <th>Imóvel</th>
+            var vazios = (int)mes.DayOfWeek; // semana começa no domingo
+            <div class="calendarios-temporada">
+                @foreach (var i in imoveis)
+                {
+                    <div class="mes-temporada">
+                        <h3><a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a></h3>
+                        <div class="grade-mes" role="grid" aria-label="@($"{i.Codigo} · {mes.ToString("MMMM yyyy", Texto.PtBr)}")">
+                            @foreach (var sem in new[] { "D", "S", "T", "Q", "Q", "S", "S" }) { <span class="dia-semana">@sem</span> }
+                            @for (var v = 0; v < vazios; v++) { <span></span> }
                             @foreach (var dia in dias)
                             {
-                                <th class="@(dia == hoje ? "hoje" : "") @(dia.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ? "fds" : "")">
-                                    @dia.Day<br /><span class="pequeno mudo">@dia.ToString("ddd", Texto.PtBr)[..1]</span></th>
-                            }
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var i in imoveis)
-                        {
-                            <tr>
-                                <th scope="row" class="nowrap"><a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a></th>
-                                @foreach (var dia in dias)
+                                var r = reservas.FirstOrDefault(x => x.ImovelId == i.ImovelId && x.Entrada <= dia && x.Saida > dia);
+                                if (r is null)
                                 {
-                                    var r = reservas.FirstOrDefault(x => x.ImovelId == i.ImovelId && x.Entrada <= dia && x.Saida > dia);
-                                    if (r is null)
-                                    {
-                                        <td class="livre @(dia == hoje ? "hoje" : "")">
-                                            @if (PodeEditar && dia >= hoje)
-                                            {
-                                                var (im, d0) = (i.ImovelId, dia);
-                                                <button class="dia-livre" title="Nova reserva a partir de @Texto.Data(dia)" @onclick="() => NovaReserva(im, d0)"></button>
-                                            }
-                                        </td>
-                                    }
-                                    else
-                                    {
-                                        <td class="ocupado reserva-@r.Status @(r.Entrada == dia ? "inicio" : "")" title="@r.Codigo · @r.Hospede · @Texto.Data(r.Entrada) a @Texto.Data(r.Saida) · @Texto.Rotulo(r.Status)">
-                                            <a href="@($"temporada/reserva/{r.Id}")" aria-label="@r.Codigo">@(r.Entrada == dia || dia == dias[0] ? Inicial(r.Hospede) : "")</a>
-                                        </td>
-                                    }
+                                    <span class="dia livre @(dia == hoje ? "hoje" : "")">
+                                        @if (PodeEditar && dia >= hoje)
+                                        {
+                                            var (im, d0) = (i.ImovelId, dia);
+                                            <button class="dia-livre" title="Nova reserva a partir de @Texto.Data(dia)" @onclick="() => NovaReserva(im, d0)">@dia.Day</button>
+                                        }
+                                        else { @dia.Day }
+                                    </span>
                                 }
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                                else
+                                {
+                                    <a class="dia ocupado reserva-@r.Status @(dia == hoje ? "hoje" : "")" href="@($"temporada/reserva/{r.Id}")"
+                                       title="@r.Codigo · @r.Hospede · @Texto.Data(r.Entrada) a @Texto.Data(r.Saida) · @Texto.Rotulo(r.Status)">@dia.Day</a>
+                                }
+                            }
+                        </div>
+                    </div>
+                }
             </div>
             <p class="pequeno mudo legenda-temporada">
                 <span class="badge reserva-PEDIDO">pedido</span> <span class="badge reserva-CONFIRMADA">confirmada</span>
@@ -355,7 +348,6 @@ else
     private async Task Mudar(int meses) { mes = mes.AddMonths(meses); await Carregar(); }
     private async Task MesAtual() { mes = new DateOnly(hoje.Year, hoje.Month, 1); await Carregar(); }
 
-    private static string Inicial(string nome) => string.IsNullOrWhiteSpace(nome) ? "•" : nome.Trim()[..1].ToUpperInvariant();
 
     /* ---------- configuração do imóvel ---------- */
 
@@ -366,7 +358,7 @@ else
         configImovelId = i?.ImovelId;
         if (i is null)
         {
-            if (await Executar(async () => opcoesImoveis = await Opcoes.ImoveisParaLocacaoAsync(Usuario))) config = new TemporadaConfigForm();
+            if (await Executar(async () => opcoesImoveis = await Opcoes.ImoveisParaTemporadaAsync(Usuario))) config = new TemporadaConfigForm();
             return;
         }
         await Executar(async () => config = await Servico.ConfigAsync(Usuario, i.ImovelId));

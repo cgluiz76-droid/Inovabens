@@ -40,7 +40,8 @@ public sealed class TemporadaConfigForm : IValidatableObject
 public sealed record CalendarioLinha(Guid Id, OrigemCalendario Origem, string Url, DateTime? UltimaSincronizacao, string? Erro);
 
 public sealed record TemporadaImovelLinha(Guid ImovelId, string Codigo, string Titulo, bool Ativo, ModalidadeLocacao Modalidade, decimal Diaria,
-    decimal ComissaoPct, string LinkIcal, IReadOnlyList<CalendarioLinha> Calendarios, int ReservasFuturas);
+    decimal ComissaoPct, string LinkIcal, IReadOnlyList<CalendarioLinha> Calendarios, int ReservasFuturas,
+    bool AVenda = false, bool Encerrado = false);
 
 /// <summary>Preço de uma estadia pelas regras do imóvel.</summary>
 public sealed record Cotacao(int Noites, decimal Diarias, decimal Limpeza, decimal Caucao, bool Disponivel, string? Motivo)
