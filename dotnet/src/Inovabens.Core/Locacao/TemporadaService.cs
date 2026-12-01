@@ -168,10 +168,13 @@ public sealed class TemporadaService(
         return total;
     }
 
-    /// <summary>Reservas que ocupam as datas (PEDIDO e CANCELADA não ocupam). Saída de uma no dia da entrada da outra não conflita.</summary>
+    /// <summary>
+    /// Reservas que ocupam as datas (PEDIDO e CANCELADA não ocupam). O dia da saída fica reservado (limpeza/vistoria),
+    /// mesmo sem diária: outra reserva não pode entrar nem sair nesse dia.
+    /// </summary>
     private static IQueryable<TemporadaReserva> Conflitos(InovabensDb db, Guid imovelId, DateOnly entrada, DateOnly saida, Guid? exceto) =>
         db.TemporadaReservas.Where(r => r.ImovelId == imovelId && r.Id != exceto && r.Status != StatusReserva.PEDIDO && r.Status != StatusReserva.CANCELADA
-            && r.Entrada < saida && r.Saida > entrada);
+            && r.Entrada <= saida && r.Saida >= entrada);
 
     public async Task<Cotacao> CotarAsync(Guid imovelId, DateOnly entrada, DateOnly saida, Guid? exceto = null, CancellationToken ct = default)
     {
@@ -190,7 +193,19 @@ public sealed class TemporadaService(
         else if (noites < c.MinimoNoites) motivo = $"Mínimo de {c.MinimoNoites} noite(s).";
         else if (await Conflitos(db, c.ImovelId, entrada, saida, exceto).Select(r => r.Numero).FirstOrDefaultAsync(ct) is > 0 and var n)
             motivo = $"Datas ocupadas ({TemporadaReserva.CodigoDe(n)}).";
-        return new Cotacao(noites, CalcularDiarias(c, entrada, saida), c.TaxaLimpeza, c.Caucao, motivo is null, motivo);
+        return new Cotacao(noites, CalcularDiarias(c, entrada, saida), c.TaxaLimpeza, c.Caucao, motivo is null, motivo, Faixas(c, entrada, saida));
+    }
+
+    /// <summary>Noites agrupadas por preço (semana × fim de semana) para mostrar a conta ao visitante.</summary>
+    public static IReadOnlyList<FaixaDiaria> Faixas(TemporadaImovel c, DateOnly entrada, DateOnly saida)
+    {
+        int semana = 0, fim = 0;
+        for (var d = entrada; d < saida; d = d.AddDays(1))
+            if (c.DiariaFimSemana is not null && d.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday) fim++; else semana++;
+        var faixas = new List<FaixaDiaria>();
+        if (semana > 0) faixas.Add(new(c.DiariaFimSemana is null ? "diária(s)" : "diária(s) de semana", semana, c.Diaria));
+        if (fim > 0) faixas.Add(new("diária(s) de fim de semana (sexta e sábado)", fim, c.DiariaFimSemana!.Value));
+        return faixas;
     }
 
     /* ------------------------------- reservas ------------------------------- */
@@ -694,7 +709,7 @@ public sealed class TemporadaService(
         var ocupadas = await Conflitos(db, imovelId, hoje, ate, null).Select(r => new { r.Entrada, r.Saida }).ToListAsync(ct);
         var dias = new HashSet<DateOnly>();
         foreach (var o in ocupadas)
-            for (var d = o.Entrada < hoje ? hoje : o.Entrada; d < o.Saida; d = d.AddDays(1)) dias.Add(d);
+            for (var d = o.Entrada < hoje ? hoje : o.Entrada; d <= o.Saida; d = d.AddDays(1)) dias.Add(d); // a saída também fica reservada
         var im = detalhe.Dados;
         return new TemporadaPublica(imovelId, im.Codigo, im.Titulo, im.Cidade, c.Diaria, c.DiariaFimSemana, c.MinimoNoites, c.HospedesMax,
             c.TaxaLimpeza, c.Caucao, c.Checkin, c.Checkout, c.Regras, dias);
@@ -782,7 +797,7 @@ public sealed class TemporadaService(
             L($"UID:{r.Id}@inovabens");
             L($"DTSTAMP:{agora}");
             L($"DTSTART;VALUE=DATE:{r.Entrada:yyyyMMdd}");
-            L($"DTEND;VALUE=DATE:{r.Saida:yyyyMMdd}");
+            L($"DTEND;VALUE=DATE:{r.Saida.AddDays(1):yyyyMMdd}"); // DTEND é exclusivo: bloqueia também o dia da saída
             L("SUMMARY:Reservado");
             L("END:VEVENT");
         }

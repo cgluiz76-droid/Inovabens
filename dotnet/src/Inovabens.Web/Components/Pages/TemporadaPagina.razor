@@ -182,7 +182,7 @@ else
                             @for (var v = 0; v < vazios; v++) { <span></span> }
                             @foreach (var dia in dias)
                             {
-                                var r = reservas.FirstOrDefault(x => x.ImovelId == i.ImovelId && x.Entrada <= dia && x.Saida > dia);
+                                var r = reservas.FirstOrDefault(x => x.ImovelId == i.ImovelId && x.Entrada <= dia && x.Saida >= dia); // dia da saída também reservado
                                 if (r is null)
                                 {
                                     <span class="dia livre @(dia == hoje ? "hoje" : "")">

@@ -44,9 +44,16 @@ public sealed record TemporadaImovelLinha(Guid ImovelId, string Codigo, string T
     bool AVenda = false, bool Encerrado = false);
 
 /// <summary>Preço de uma estadia pelas regras do imóvel.</summary>
-public sealed record Cotacao(int Noites, decimal Diarias, decimal Limpeza, decimal Caucao, bool Disponivel, string? Motivo)
+public sealed record Cotacao(int Noites, decimal Diarias, decimal Limpeza, decimal Caucao, bool Disponivel, string? Motivo,
+    IReadOnlyList<FaixaDiaria>? Faixas = null)
 {
     public decimal Total => Diarias + Limpeza + Caucao;
+}
+
+/// <summary>Noites de um mesmo preço na estadia (ex.: 2 diárias de semana × R$ 800).</summary>
+public sealed record FaixaDiaria(string Rotulo, int Noites, decimal Diaria)
+{
+    public decimal Total => Noites * Diaria;
 }
 
 public sealed class ReservaForm : IValidatableObject

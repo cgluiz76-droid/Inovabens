@@ -342,6 +342,15 @@ button { font: inherit; color: inherit; }
 /* sem opacidade: o cinza já tem contraste AA; o dia passado se distingue do livre por não ter fundo */
 .temporada-grade .passado { color: var(--mudo); }
 .temporada-grade .escolhido { outline: 2px solid var(--ouro); outline-offset: -2px; font-weight: 700; }
+/* dia livre é link (escolher entrada/saída sem JavaScript); ocupa a célula toda para ser fácil de tocar */
+.temporada-grade a { display: block; margin: -5px 0; padding: 5px 0; border-radius: 6px; color: inherit; text-decoration: none; }
+.temporada-grade a:hover, .temporada-grade a:focus-visible { outline: 2px solid var(--ouro); outline-offset: -2px; }
+/* saída: reservada, mas sem diária */
+.temporada-grade .saida { background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--ouro) 22%, transparent) 4px 8px); }
+.temporada-conta { border-collapse: collapse; margin: 8px 0; min-width: min(100%, 420px); }
+.temporada-conta td { padding: 4px 0; border-bottom: 1px solid var(--sup-2); }
+.temporada-conta td:last-child { text-align: right; padding-left: 16px; white-space: nowrap; }
+.temporada-conta .total td { font-weight: 700; border-bottom: 0; }
 .temporada-leg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-left: 6px; }
 .temporada-calc { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; max-width: none; }
 .texto-indisponivel { color: #b3261e; font-weight: 600; }

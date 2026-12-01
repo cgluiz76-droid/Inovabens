@@ -44,6 +44,10 @@ public class IcalTests
         var sexta = new DateOnly(2027, 1, 8); // sexta-feira
         Assert.Equal(DayOfWeek.Friday, sexta.DayOfWeek);
         Assert.Equal(800, TemporadaService.CalcularDiarias(c, sexta, sexta.AddDays(3))); // sex 300 + sáb 300 + dom 200
+        // conta detalhada: qua e qui de semana + sex e sáb de fim de semana
+        var f = TemporadaService.Faixas(c, sexta.AddDays(-2), sexta.AddDays(2));
+        Assert.Equal([(2, 200m, 400m), (2, 300m, 600m)], f.Select(x => (x.Noites, x.Diaria, x.Total)).ToList());
+        Assert.Equal(f.Sum(x => x.Total), TemporadaService.CalcularDiarias(c, sexta.AddDays(-2), sexta.AddDays(2)));
     }
 }
 
@@ -251,10 +255,13 @@ public class TemporadaTests : IAsyncLifetime
         Assert.False((await t.CotarAsync(imovel, sexta, sexta.AddDays(1))).Disponivel); // mínimo 2 noites
 
         var id = await t.CriarAsync(admin, new ReservaForm { ImovelId = imovel, HospedeNome = "Joana Hóspede", Hospedes = 4, Entrada = sexta, Saida = sexta.AddDays(3) });
-        // sobreposição barrada; saída de uma no dia da entrada da outra é permitida
+        // sobreposição barrada; o dia da saída também fica reservado (a próxima entra no dia seguinte)
         await Assert.ThrowsAsync<RegraNegocioException>(() => t.CriarAsync(admin, new ReservaForm
             { ImovelId = imovel, HospedeNome = "Outro", Entrada = sexta.AddDays(2), Saida = sexta.AddDays(5) }));
-        var seguinte = await t.CriarAsync(admin, new ReservaForm { ImovelId = imovel, HospedeNome = "Seguinte", Entrada = sexta.AddDays(3), Saida = sexta.AddDays(5) });
+        await Assert.ThrowsAsync<RegraNegocioException>(() => t.CriarAsync(admin, new ReservaForm
+            { ImovelId = imovel, HospedeNome = "Outro", Entrada = sexta.AddDays(3), Saida = sexta.AddDays(5) }));
+        Assert.False((await t.CotarAsync(imovel, sexta.AddDays(-2), sexta)).Disponivel); // saída no dia da entrada da outra
+        var seguinte = await t.CriarAsync(admin, new ReservaForm { ImovelId = imovel, HospedeNome = "Seguinte", Entrada = sexta.AddDays(4), Saida = sexta.AddDays(6) });
         await t.CancelarAsync(admin, seguinte, "teste");
 
         var d = await t.ObterAsync(admin, id);
@@ -327,6 +334,7 @@ public class TemporadaTests : IAsyncLifetime
         var token = cfg.LinkIcal.Split('/').Last().Replace(".ics", "");
         var ics = await t.IcalAsync(token);
         Assert.Contains($"DTSTART;VALUE=DATE:{sexta:yyyyMMdd}", ics);
+        Assert.Contains($"DTEND;VALUE=DATE:{sexta.AddDays(3):yyyyMMdd}", ics); // saída (sexta+2) também bloqueada
         Assert.DoesNotContain("Paulo", ics);
         Assert.Null(await t.IcalAsync("nada"));
 

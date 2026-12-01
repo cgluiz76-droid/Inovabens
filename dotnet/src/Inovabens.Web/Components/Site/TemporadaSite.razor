@@ -1,5 +1,6 @@
 @* Imóvel de temporada no site: preço, regras, dias livres dos próximos meses e pedido de reserva (sem login).
-   Sem JavaScript: "Calcular" refaz a página com a estimativa (GET); "Pedir reserva" envia (POST) e volta com o código.
+   Sem JavaScript: cada dia livre é um link (1º clique = entrada, 2º = saída) e "Calcular" refaz a página com a estimativa (GET);
+   "Pedir reserva" envia (POST) e volta com o código.
    O pedido não bloqueia as datas: a equipe confirma e combina o pagamento. *@
 
 <SiteMoldura Avulsa Titulo="@($"Temporada · {T.Titulo} · Inova Bens")" Descricao="@($"Aluguel por temporada em {T.Cidade}: diária a partir de {Texto.Moeda(T.Diaria)}.")"
@@ -29,10 +30,14 @@
             <p class="lp-form-ok" role="alert" style="border-left-color: #b3261e">@erro</p>
         }
 
-        <section class="bloco">
+        <section class="bloco" id="disponibilidade">
             <h2>Disponibilidade</h2>
             <p class="mudo"><span class="temporada-leg livre"></span> livre <span class="temporada-leg ocupado"></span> ocupado
-                · cada dia é uma noite (a saída pode ser num dia ocupado)</p>
+                · clique no dia da entrada e depois no da saída. O dia da saída fica reservado, mas não é cobrado.</p>
+            @if (Entrada is { } ent && Saida is null)
+            {
+                <p role="status"><b>Entrada em @Texto.Data(ent).</b> Agora clique no dia da saída.</p>
+            }
             <div class="temporada-meses">
                 @for (var m = 0; m < 3; m++)
                 {
@@ -47,9 +52,14 @@
                             {
                                 var passado = dia <= hoje;
                                 var ocupado = T.Ocupados.Contains(dia);
-                                var noPedido = Entrada is { } e && Saida is { } sa && dia >= e && dia < sa;
-                                <span role="listitem" class="@(passado ? "passado" : ocupado ? "ocupado" : "livre") @(noPedido ? "escolhido" : "")"
-                                      title="@Texto.Data(dia) · @(passado ? "indisponível" : ocupado ? "ocupado" : "livre")">@dia.Day</span>
+                                var saida = Saida is { } sa && dia == sa;
+                                var noPedido = Entrada is { } e && (dia == e || Saida is { } s2 && dia > e && dia <= s2);
+                                var titulo = $"{Texto.Data(dia)} · {(passado ? "indisponível" : ocupado ? "ocupado" : saida ? "saída (não cobrada)" : noPedido ? "na estadia" : "livre")}";
+                                <span role="listitem" class="@(passado ? "passado" : ocupado ? "ocupado" : "livre") @(noPedido ? "escolhido" : "") @(saida ? "saida" : "")"
+                                      title="@titulo">
+                                    @if (passado || ocupado) { @dia.Day }
+                                    else { <a href="@Link(dia)" rel="nofollow" aria-label="@titulo">@dia.Day</a> }
+                                </span>
                             }
                         </div>
                     </div>
@@ -66,9 +76,21 @@
             </form>
             @if (Cotacao is { } c)
             {
-                <p class="@(c.Disponivel ? "" : "texto-indisponivel")">
-                    @c.Noites noite(s): diárias @Texto.Moeda(c.Diarias)@(c.Limpeza > 0 ? $" + limpeza {Texto.Moeda(c.Limpeza)}" : "")@(c.Caucao > 0 ? $" + caução {Texto.Moeda(c.Caucao)}" : "")
-                    = <b>@Texto.Moeda(c.Total)</b>. @(c.Disponivel ? "Datas livres." : c.Motivo)</p>
+                <p>Entrada <b>@Texto.Data(Entrada!.Value)</b> (check-in a partir das @T.Checkin) · saída <b>@Texto.Data(Saida!.Value)</b>
+                    (check-out até @T.Checkout) · @c.Noites noite(s). O dia da saída fica reservado, mas não é cobrado.</p>
+                <table class="temporada-conta">
+                    <tbody>
+                        @foreach (var f in c.Faixas ?? [])
+                        {
+                            <tr><td>@f.Noites @f.Rotulo × @Texto.Moeda(f.Diaria)</td><td>@Texto.Moeda(f.Total)</td></tr>
+                        }
+                        @if ((c.Faixas?.Count ?? 0) > 1) { <tr><td>Total das diárias (@c.Noites noites)</td><td>@Texto.Moeda(c.Diarias)</td></tr> }
+                        @if (c.Limpeza > 0) { <tr><td>Taxa de limpeza</td><td>@Texto.Moeda(c.Limpeza)</td></tr> }
+                        @if (c.Caucao > 0) { <tr><td>Caução (devolvida após a saída)</td><td>@Texto.Moeda(c.Caucao)</td></tr> }
+                        <tr class="total"><td>Total</td><td>@Texto.Moeda(c.Total)</td></tr>
+                    </tbody>
+                </table>
+                <p class="@(c.Disponivel ? "" : "texto-indisponivel")">@(c.Disponivel ? "Datas livres." : c.Motivo)</p>
             }
         </section>
 
@@ -102,4 +124,18 @@
     [Parameter] public string? Erro { get; set; }
 
     private readonly DateOnly hoje = DatasBR.Hoje();
+
+    /// <summary>
+    /// Link do dia: com a entrada escolhida e sem saída, um dia depois dela (antes do próximo ocupado) vira a saída;
+    /// qualquer outro clique recomeça com o dia como entrada.
+    /// </summary>
+    private string Link(DateOnly dia)
+    {
+        var url = $"site/temporada/{T.ImovelId}?entrada={dia:yyyy-MM-dd}#disponibilidade";
+        if (Entrada is not { } e || Saida is not null || dia <= e) return url;
+        // a saída também fica reservada: precisa estar livre, como todas as noites até ela
+        for (var d = e; d <= dia; d = d.AddDays(1))
+            if (T.Ocupados.Contains(d)) return url;
+        return $"site/temporada/{T.ImovelId}?entrada={e:yyyy-MM-dd}&saida={dia:yyyy-MM-dd}#disponibilidade";
+    }
 }
