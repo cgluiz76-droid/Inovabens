@@ -58,7 +58,7 @@ else if (Aba == "imoveis")
                         {
                             <tr>
                                 <td><a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a> <span class="pequeno mudo">@i.Titulo</span>
-                                    @if (!i.Ativo) { <span class="badge">pausado</span> }
+                                    @if (!i.Ativo) { <span class="badge" title="Fora do site e do calendário; reservas e histórico ficam">indisponível</span> }
                                     @if (i.Encerrado) { <span class="badge badge-alerta" title="Vendido ou arquivado: saiu do site e não aceita reserva nova; as já feitas continuam">vendido/arquivado</span> }
                                     else if (i.AVenda) { <span class="badge" title="Só à venda: aluga por temporada enquanto não vende">à venda</span> }</td>
                                 <td>@Texto.Rotulo(i.Modalidade)</td>
@@ -157,22 +157,26 @@ else if (Aba == "reservas")
 else
 {
     <div class="filtros">
+        <select class="input filtro" aria-label="Imóvel do calendário" @bind="calImovel">
+            @if (NoCalendario.Count == 0) { <option value="">Nenhum imóvel em temporada</option> }
+            @foreach (var i in NoCalendario) { <option value="@i.ImovelId">@i.Codigo · @i.Titulo</option> }
+        </select>
         <button class="btn-ghost" @onclick="() => Mudar(-1)" aria-label="Mês anterior">‹</button>
         <strong class="mes">@mes.ToString("MMMM yyyy", Texto.PtBr)</strong>
         <button class="btn-ghost" @onclick="() => Mudar(1)" aria-label="Próximo mês">›</button>
         <button class="btn-ghost" @onclick="MesAtual">Hoje</button>
     </div>
     <section class="card">
-        @if (imoveis.Count == 0) { <p class="vazio">Nenhum imóvel em temporada. Use "Colocar imóvel em temporada".</p> }
+        @if (NoCalendario.Count == 0) { <p class="vazio">Nenhum imóvel em temporada. Use "Colocar imóvel em temporada".</p> }
         else
         {
             var dias = Enumerable.Range(0, DateTime.DaysInMonth(mes.Year, mes.Month)).Select(n => mes.AddDays(n)).ToList();
             var vazios = (int)mes.DayOfWeek; // semana começa no domingo
             <div class="calendarios-temporada">
-                @foreach (var i in imoveis)
+                @foreach (var i in NoCalendario.Where(x => x.ImovelId == ImovelDoCalendario))
                 {
                     <div class="mes-temporada">
-                        <h3><a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a></h3>
+                        <h3><a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a> <span class="pequeno mudo">@i.Titulo</span></h3>
                         <div class="grade-mes" role="grid" aria-label="@($"{i.Codigo} · {mes.ToString("MMMM yyyy", Texto.PtBr)}")">
                             @foreach (var sem in new[] { "D", "S", "T", "Q", "Q", "S", "S" }) { <span class="dia-semana">@sem</span> }
                             @for (var v = 0; v < vazios; v++) { <span></span> }
@@ -254,7 +258,7 @@ else
             </div>
             <label class="campo"><span>Regras da casa (aparecem no site e no contrato)</span>
                 <InputTextArea class="input" rows="3" maxlength="2000" @bind-Value="config.Regras" /></label>
-            <label class="check"><InputCheckbox @bind-Value="config.Ativo" /> Aceitando reservas (desmarque para pausar e tirar do site)</label>
+            <label class="check"><InputCheckbox @bind-Value="config.Ativo" /> Disponível para temporada (desmarque para indispor: sai do site e do calendário; reservas e histórico ficam)</label>
             <p class="pequeno mudo">Administração: a comissão sai das diárias; o proprietário recebe o resto menos a taxa da plataforma, em
                 @TemporadaService.DiasRepasse dias após o fechamento. A taxa de limpeza é cobrada do hóspede e paga a quem limpa.</p>
             <div class="acoes-form">
@@ -306,6 +310,11 @@ else
     private IReadOnlyList<Opcao> opcoesImoveis = [], pessoas = [];
     private bool carregando = true, incluirCanceladas;
     private string filtroImovel = "", periodo = "futuras";
+    /// <summary>Imóvel escolhido no calendário (vazio: o primeiro da lista).</summary>
+    private string calImovel = "";
+    /// <summary>Só os que estão em temporada: ativos e ainda na carteira (pausados e vendidos ficam no histórico).</summary>
+    private List<TemporadaImovelLinha> NoCalendario => [.. imoveis.Where(i => i.Ativo && !i.Encerrado)];
+    private Guid? ImovelDoCalendario => Guid.TryParse(calImovel, out var g) && NoCalendario.Any(i => i.ImovelId == g) ? g : NoCalendario.FirstOrDefault()?.ImovelId;
     private Guid? linkAberto;
 
     private TemporadaConfigForm? config;

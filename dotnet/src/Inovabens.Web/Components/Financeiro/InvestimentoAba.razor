@@ -280,6 +280,12 @@
 
 <ConfirmarExclusao @ref="confirmar" />
 
+@if (vendaPendencias is not null)
+{
+    <VendaLocacaoModal Pendencias="vendaPendencias" AoConfirmar="ConfirmarVenda" AoFechar="() => vendaPendencias = null"
+                       Comprador="@pessoas.FirstOrDefault(x => x.Id == form?.CompradorId)" />
+}
+
 @code {
     [Parameter, EditorRequired] public Guid ImovelId { get; set; }
     /// <summary>O fechamento muda a situação do imóvel (Vendido): o cabeçalho precisa recarregar.</summary>
@@ -372,9 +378,40 @@
         Nav.NavigateTo($"imoveis/{novo}?aba=investimento");
     }
 
+    private PendenciasVenda? vendaPendencias;
+
     private async Task SalvarFechamento()
     {
-        if (!await Executar(() => Fechamentos.SalvarAsync(Usuario, ImovelId, form!))) return;
+        PendenciasVenda? pend = null;
+        var ok = await Executar(async () =>
+        {
+            try { await Fechamentos.SalvarAsync(Usuario, ImovelId, form!); }
+            // venda de imóvel com locação em aberto: abre o aviso para justificar e decidir sobre o contrato
+            catch (RegraNegocioException e) when (e.Erros.ContainsKey("venda"))
+            {
+                pend = await Fechamentos.PendenciasVendaAsync(Usuario, ImovelId);
+                throw;
+            }
+        });
+        if (!ok)
+        {
+            if (pend is { Tem: true }) { vendaPendencias = pend; Erro = null; }
+            return;
+        }
+        await PosFechamento();
+    }
+
+    private async Task ConfirmarVenda(DecisaoVenda d)
+    {
+        await Fechamentos.SalvarAsync(Usuario, ImovelId, form!, d);
+        vendaPendencias = null;
+        await PosFechamento();
+        if (d.ContinuarAdministracao == true) Sucesso = "Fechamento salvo. A administração continua com o comprador como locador/proprietário.";
+        StateHasChanged();
+    }
+
+    private async Task PosFechamento()
+    {
         await CarregarFechamento();
         await AtualizarRetorno();
         Sucesso = "Fechamento salvo.";

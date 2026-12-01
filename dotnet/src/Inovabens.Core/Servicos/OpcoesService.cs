@@ -53,12 +53,14 @@ public sealed class OpcoesService(IDbContextFactory<InovabensDb> fabrica)
         var ocupados = db.ContratosLocacao
             .Where(c => c.Status == Dominio.StatusContratoLocacao.ATIVO || c.Status == Dominio.StatusContratoLocacao.RASCUNHO)
             .Select(c => c.ImovelId);
-        return await db.Imoveis.AsNoTracking().Where(i => i.ExcluidoEm == null).VisiveisPara(u)
+        var lista = await db.Imoveis.AsNoTracking().Where(i => i.ExcluidoEm == null).VisiveisPara(u)
             .Where(i => i.Id == incluir
                 || (i.Finalidade != Dominio.FinalidadeImovel.VENDA && i.Situacao == Dominio.SituacaoImovel.DISPONIVEL && !ocupados.Contains(i.Id)))
             .OrderBy(i => i.Codigo)
-            .Select(i => new Opcao(i.Id, i.Codigo + " · " + i.Titulo))
+            .Select(i => new { i.Id, i.Codigo, i.NomeDrive, i.Titulo })
             .ToListAsync();
+        // locação mostra o "Nome do Imóvel" (o mesmo da lista de imóveis)
+        return [.. lista.Select(i => new Opcao(i.Id, i.Codigo + " · " + Imoveis.RegrasImovel.NomeExibicao(i.NomeDrive, i.Titulo)))];
     }
 
     /// <summary>
@@ -72,11 +74,13 @@ public sealed class OpcoesService(IDbContextFactory<InovabensDb> fabrica)
         var ocupados = db.ContratosLocacao
             .Where(c => c.Status == Dominio.StatusContratoLocacao.ATIVO || c.Status == Dominio.StatusContratoLocacao.RASCUNHO)
             .Select(c => c.ImovelId);
-        return await db.Imoveis.AsNoTracking().Where(i => i.ExcluidoEm == null).VisiveisPara(u)
+        var lista = await db.Imoveis.AsNoTracking().Where(i => i.ExcluidoEm == null).VisiveisPara(u)
             .Where(i => i.Situacao == Dominio.SituacaoImovel.DISPONIVEL && !ocupados.Contains(i.Id))
             .OrderBy(i => i.Codigo)
-            .Select(i => new Opcao(i.Id, i.Codigo + " · " + i.Titulo))
+            .Select(i => new { i.Id, i.Codigo, i.NomeDrive, i.Titulo })
             .ToListAsync();
+        // locação mostra o "Nome do Imóvel" (o mesmo da lista de imóveis)
+        return [.. lista.Select(i => new Opcao(i.Id, i.Codigo + " · " + Imoveis.RegrasImovel.NomeExibicao(i.NomeDrive, i.Titulo)))];
     }
 
     /// <summary>Imóveis visíveis ao usuário com a situação, para filtrar por situação na própria tela (Agenda).</summary>

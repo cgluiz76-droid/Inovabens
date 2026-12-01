@@ -1,0 +1,105 @@
+﻿@inherits ComponenteBase
+@inject OpcoesService Opcoes
+
+@* Aviso ao vender imóvel com locação em aberto: a partir da venda a imobiliária não responde mais pela locação.
+   Contrato ativo e temporada: encerrar (com justificativa) ou continuar a administração com o comprador. *@
+
+<Modal Titulo="Imóvel com locação em aberto" AoFechar="AoFechar">
+    <div class="formulario">
+        <MensagemErro Texto="@Erro" />
+        <p>A partir da venda, a imobiliária não responde mais pela locação deste imóvel. Confira o que será feito:</p>
+
+        @if (Pendencias.TemTemporada)
+        {
+            <h3>Temporada</h3>
+            @if (Pendencias.Reservas.Count == 0) { <p class="pequeno">Imóvel disponível para temporada, sem reservas futuras.</p> }
+            else
+            {
+                <ul class="pequeno">
+                    @foreach (var r in Pendencias.Reservas)
+                    {
+                        <li>
+                            <a href="@($"temporada/reserva/{r.Id}")" target="_blank">@r.Codigo</a> · @r.Hospede · @Texto.Data(r.Entrada) a @Texto.Data(r.Saida)
+                            @if (r.Recebido > 0) { <span class="texto-erro"> · já recebido @Texto.Moeda(r.Recebido)</span> }
+                        </li>
+                    }
+                </ul>
+            }
+        }
+
+        @if (Pendencias.Contratos.Count > 0)
+        {
+            <h3>Contrato(s) de locação</h3>
+            <ul class="pequeno">
+                @foreach (var c in Pendencias.Contratos)
+                {
+                    <li><a href="@($"locacao/{c.Id}")" target="_blank">@c.Codigo</a> · @Texto.Rotulo(c.Status) · @c.Locatarios</li>
+                }
+            </ul>
+            @if (!Pendencias.TemContratoAtivo) { <p class="pequeno mudo">Contrato em rascunho é cancelado ao encerrar.</p> }
+        }
+
+        @if (Pendencias.PedeDecisao)
+        {
+            <label class="check"><input type="radio" name="continuar" checked="@(decisao.ContinuarAdministracao == false)"
+                                        @onchange="() => decisao.ContinuarAdministracao = false" />
+                <span><b>Encerrar</b> na venda: contrato termina (faturas a vencer canceladas; as vencidas continuam a receber),
+                    reservas futuras canceladas e temporada indisponível@(Pendencias.Reservas.Any(r => r.Recebido > 0) ? " (o que já foi recebido: devolução ou acerto com o comprador fora do sistema)" : "").</span></label>
+            <label class="check"><input type="radio" name="continuar" checked="@(decisao.ContinuarAdministracao == true)"
+                                        @onchange="() => decisao.ContinuarAdministracao = true" />
+                <span><b>Continuar</b> a administração para o comprador: o imóvel vira aluguel, o comprador passa a ser o locador e
+                    o proprietário (recebe os próximos repasses); contrato, temporada e reservas seguem.</span></label>
+            @if (decisao.ContinuarAdministracao == true)
+            {
+                <label class="campo">
+                    <span>Comprador (novo locador/proprietário) *</span>
+                    <input class="input" list="venda-pessoas" value="@compradorNome" placeholder="Digite o nome"
+                           @onchange="e => EscolherComprador(e.Value?.ToString())" />
+                    <datalist id="venda-pessoas">@foreach (var x in pessoas) { <option value="@x.Nome" /> }</datalist>
+                    <span class="pequeno mudo">Não está na lista? Cadastre em Pessoas antes.</span>
+                </label>
+            }
+        }
+
+        <label class="campo">
+            <span>Justificativa *</span>
+            <textarea class="input" rows="3" maxlength="500" @bind="decisao.Justificativa"
+                      placeholder="Ex.: comprador assume as reservas por conta dele"></textarea>
+        </label>
+        <div class="acoes-form">
+            <button type="button" class="btn-ghost" @onclick="AoFechar">Voltar</button>
+            <button type="button" class="btn-perigo" disabled="@Ocupado" @onclick="Confirmar">Confirmar a venda</button>
+        </div>
+    </div>
+</Modal>
+
+@code {
+    [Parameter, EditorRequired] public PendenciasVenda Pendencias { get; set; } = default!;
+    /// <summary>Grava a venda com a decisão; erro de regra aparece aqui na janela.</summary>
+    [Parameter, EditorRequired] public Func<DecisaoVenda, Task> AoConfirmar { get; set; } = default!;
+    [Parameter] public EventCallback AoFechar { get; set; }
+
+    /// <summary>Comprador já conhecido (fechamento da venda): vem preenchido.</summary>
+    [Parameter] public Opcao? Comprador { get; set; }
+
+    private readonly DecisaoVenda decisao = new();
+    private IReadOnlyList<Opcao> pessoas = [];
+    private string? compradorNome;
+
+    protected override async Task OnInitializedAsync()
+    {
+        decisao.CompradorId = Comprador?.Id;
+        compradorNome = Comprador?.Nome;
+        if (Pendencias.PedeDecisao) await Executar(async () => pessoas = await Opcoes.PessoasAsync(Usuario, 5000));
+    }
+
+    private void EscolherComprador(string? nome)
+    {
+        var achada = pessoas.FirstOrDefault(x => string.Equals(x.Nome, nome?.Trim(), StringComparison.OrdinalIgnoreCase));
+        decisao.CompradorId = achada?.Id;
+        compradorNome = achada?.Nome ?? nome;
+        Erro = achada is null && !string.IsNullOrWhiteSpace(nome) ? $"\"{nome}\" não está no cadastro de pessoas." : null;
+    }
+
+    private async Task Confirmar() => await Executar(() => AoConfirmar(decisao));
+}

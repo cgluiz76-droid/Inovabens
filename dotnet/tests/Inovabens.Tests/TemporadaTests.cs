@@ -95,6 +95,118 @@ public class TemporadaTests : IAsyncLifetime
         return (admin, imovel, dono, conta);
     }
 
+    private async Task<(Guid Imovel, Guid Contrato)> ImovelComContrato(UsuarioAtual admin)
+    {
+        var imovel = await S<ImoveisService>().CriarAsync(admin, new ImovelForm
+        {
+            NomeDrive = Unico("Edificio Sol - Apto 12"), Titulo = Unico("Apto"), Tipo = "apartamento",
+            Finalidade = FinalidadeImovel.AMBOS, Situacao = SituacaoImovel.DISPONIVEL, PrecoLocacao = 2000, PrecoVenda = 400000,
+        });
+        var loc = S<LocacaoService>();
+        var form = await loc.NovoParaImovelAsync(admin, imovel);
+        form.Inicio = DatasBR.Hoje().AddMonths(-1);
+        form.Partes.Clear();
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Dono antigo") }), Papel = PapelContratoLocacao.LOCADOR, Percentual = 100 });
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Inquilino") }), Papel = PapelContratoLocacao.LOCATARIO });
+        var contrato = await loc.CriarAsync(admin, form);
+        await loc.AtivarAsync(admin, contrato);
+        return (imovel, contrato);
+    }
+
+    private async Task Vender(UsuarioAtual admin, Guid imovel, DecisaoVenda? d)
+    {
+        var im = S<ImoveisService>();
+        var f = ImovelForm.De((await im.DetalheAsync(admin, imovel)).Dados);
+        f.Situacao = SituacaoImovel.VENDIDO;
+        await im.AtualizarAsync(admin, imovel, f, d);
+    }
+
+    [Fact]
+    public async Task Venda_com_contrato_encerra_ou_continua_com_o_comprador_como_locador()
+    {
+        var admin = await Admin();
+        var loc = S<LocacaoService>();
+
+        // encerrar: contrato termina na venda, faturas a vencer canceladas
+        var (im1, c1) = await ImovelComContrato(admin);
+        Assert.Contains("Edificio Sol - Apto 12", (await loc.ObterAsync(admin, c1)).ImovelTitulo); // "Nome do Imóvel", sem o código
+        Assert.True((await S<ImoveisService>().PendenciasVendaAsync(admin, im1)).TemContratoAtivo);
+        await Assert.ThrowsAsync<RegraNegocioException>(() => Vender(admin, im1, null));
+        await Assert.ThrowsAsync<RegraNegocioException>(() => Vender(admin, im1, new DecisaoVenda { Justificativa = "vendido" })); // falta decidir
+        await Vender(admin, im1, new DecisaoVenda { Justificativa = "vendido", ContinuarAdministracao = false });
+        var d1 = await loc.ObterAsync(admin, c1);
+        Assert.Equal(StatusContratoLocacao.ENCERRADO, d1.Contrato.Status);
+        Assert.DoesNotContain(d1.Faturas, f => f.Status == StatusFaturaLocacao.ABERTA && f.Vencimento >= DatasBR.Hoje());
+        Assert.Equal(SituacaoImovel.VENDIDO, (await S<ImoveisService>().DetalheAsync(admin, im1)).Dados.Situacao);
+
+        // continuar: comprador vira o locador, imóvel volta como aluguel Locado
+        var (im2, c2) = await ImovelComContrato(admin);
+        var comprador = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Comprador") });
+        await Assert.ThrowsAsync<RegraNegocioException>(() => Vender(admin, im2, new DecisaoVenda { Justificativa = "segue", ContinuarAdministracao = true })); // sem comprador
+        await Vender(admin, im2, new DecisaoVenda { Justificativa = "segue", ContinuarAdministracao = true, CompradorId = comprador });
+        var d2 = await loc.ObterAsync(admin, c2);
+        Assert.Equal(StatusContratoLocacao.ATIVO, d2.Contrato.Status);
+        var locador = Assert.Single(d2.Partes, p => p.Papel == PapelContratoLocacao.LOCADOR);
+        Assert.Equal(comprador, locador.PessoaId);
+        Assert.Equal(100, locador.Percentual);
+        var dados = (await S<ImoveisService>().DetalheAsync(admin, im2)).Dados;
+        Assert.Equal(SituacaoImovel.LOCADO, dados.Situacao);
+        Assert.Equal(FinalidadeImovel.LOCACAO, dados.Finalidade);
+
+        // troca manual de locador (ex.: dois compradores)
+        var outro = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Socio") });
+        await Assert.ThrowsAsync<RegraNegocioException>(() => loc.TrocarLocadoresAsync(admin, c2,
+            [new ParteForm { PessoaId = comprador, Percentual = 50 }], null)); // soma 50%
+        await loc.TrocarLocadoresAsync(admin, c2, [new ParteForm { PessoaId = comprador, Percentual = 50 }, new ParteForm { PessoaId = outro, Percentual = 50 }], "dois compradores");
+        Assert.Equal(2, (await loc.ObterAsync(admin, c2)).Partes.Count(p => p.Papel == PapelContratoLocacao.LOCADOR));
+    }
+
+    [Fact]
+    public async Task Venda_cancela_reservas_futuras_com_justificativa_e_indispoe_a_temporada()
+    {
+        var admin = await Admin();
+        var imovel = await S<ImoveisService>().CriarAsync(admin, new ImovelForm
+        {
+            NomeDrive = Unico("Venda"), Titulo = Unico("Casa"), Tipo = "casa", Finalidade = FinalidadeImovel.VENDA, Situacao = SituacaoImovel.DISPONIVEL, PrecoVenda = 300000,
+        });
+        var t = S<TemporadaService>();
+        await t.SalvarConfigAsync(admin, imovel, new TemporadaConfigForm { Diaria = 300, MinimoNoites = 2, HospedesMax = 4 });
+        var sexta = Sexta();
+        var reserva = await t.CriarAsync(admin, new ReservaForm { ImovelId = imovel, HospedeNome = "Hóspede", Entrada = sexta, Saida = sexta.AddDays(2) });
+
+        await Assert.ThrowsAsync<RegraNegocioException>(() => Vender(admin, imovel, null)); // sem justificativa
+        await Assert.ThrowsAsync<RegraNegocioException>(() => Vender(admin, imovel, new DecisaoVenda { Justificativa = "x" })); // sem decidir
+        await Vender(admin, imovel, new DecisaoVenda { Justificativa = "comprador assume", ContinuarAdministracao = false });
+        var r = await t.ObterAsync(admin, reserva);
+        Assert.Equal(StatusReserva.CANCELADA, r.Reserva.Status);
+        Assert.Contains("comprador assume", r.Reserva.MotivoCancelamento);
+        var cfg = Assert.Single(await t.ImoveisAsync(admin), i => i.ImovelId == imovel);
+        Assert.False(cfg.Ativo); // indisponível, histórico fica
+    }
+
+    [Fact]
+    public async Task Venda_com_temporada_pode_continuar_com_o_comprador_como_proprietario()
+    {
+        var admin = await Admin();
+        var (_, imovel, dono, _) = await Cenario();
+        var t = S<TemporadaService>();
+        var sexta = Sexta();
+        var reserva = await t.CriarAsync(admin, new ReservaForm { ImovelId = imovel, HospedeNome = "Hóspede", Entrada = sexta, Saida = sexta.AddDays(2) });
+        var comprador = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Comprador") });
+
+        await Vender(admin, imovel, new DecisaoVenda { Justificativa = "comprador mantém a temporada", ContinuarAdministracao = true, CompradorId = comprador });
+        Assert.Equal(StatusReserva.CONFIRMADA, (await t.ObterAsync(admin, reserva)).Reserva.Status);
+        Assert.True(Assert.Single(await t.ImoveisAsync(admin), i => i.ImovelId == imovel).Ativo);
+        var det = await S<ImoveisService>().DetalheAsync(admin, imovel);
+        Assert.Equal(SituacaoImovel.DISPONIVEL, det.Dados.Situacao);
+        Assert.Equal(FinalidadeImovel.LOCACAO, det.Dados.Finalidade);
+        await using var db = await S<IDbContextFactory<InovabensDb>>().CreateDbContextAsync();
+        var hoje = DatasBR.Hoje();
+        var vigentes = await db.ImovelProprietarios.Where(p => p.ImovelId == imovel && (p.FimEm == null || p.FimEm >= hoje)).ToListAsync();
+        Assert.Equal(comprador, Assert.Single(vigentes).PessoaId);
+        Assert.True(await db.ImovelProprietarios.AnyAsync(p => p.ImovelId == imovel && p.PessoaId == dono && p.FimEm != null)); // histórico
+    }
+
     [Fact]
     public async Task Imovel_a_venda_pode_ser_alugado_por_temporada_ate_ser_vendido()
     {
@@ -116,7 +228,7 @@ public class TemporadaTests : IAsyncLifetime
         var sexta = Sexta();
         await t.CriarAsync(admin, new ReservaForm { ImovelId = imovel, HospedeNome = "Hóspede", Entrada = sexta, Saida = sexta.AddDays(2) });
 
-        // vendeu: sai do site e não aceita reserva nova (a já feita continua)
+        // vendeu (direto no banco, sem o aviso): sai do site e não aceita reserva nova
         await using (var db = await S<IDbContextFactory<InovabensDb>>().CreateDbContextAsync())
             await db.Imoveis.Where(i => i.Id == imovel).ExecuteUpdateAsync(x => x.SetProperty(i => i.Situacao, SituacaoImovel.VENDIDO));
         Assert.False(await t.AtivoAsync(imovel));

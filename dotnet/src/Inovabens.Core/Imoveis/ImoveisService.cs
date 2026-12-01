@@ -373,7 +373,16 @@ public sealed class ImoveisService(
     public static async Task<bool> CodigoLivreAsync(InovabensDb db, string? codigo, CancellationToken ct = default) =>
         RegrasImovel.CodigoValido(codigo) && !await db.Imoveis.AnyAsync(i => i.Codigo == codigo, ct);
 
-    public async Task AtualizarAsync(UsuarioAtual u, Guid id, ImovelForm form)
+    /// <summary>Locações em aberto que a venda do imóvel afeta (a tela pede a decisão antes de gravar Vendido).</summary>
+    public async Task<Locacao.PendenciasVenda> PendenciasVendaAsync(UsuarioAtual u, Guid id)
+    {
+        u.Exigir(P.ImoveisVer);
+        await using var db = await fabrica.CreateDbContextAsync();
+        await Acesso.ImovelComAcesso(db, u, id);
+        return await Locacao.VendaComLocacao.PendenciasAsync(db, id);
+    }
+
+    public async Task AtualizarAsync(UsuarioAtual u, Guid id, ImovelForm form, Locacao.DecisaoVenda? venda = null)
     {
         u.Exigir(P.ImoveisEditar);
         Validacao.Validar(form);
@@ -383,6 +392,8 @@ public sealed class ImoveisService(
         var antes = im.Copia();
         form.AplicarEm(im);
         EmpreendimentosService.ExigirVendaPermitida(im);
+        if (im.Situacao == SituacaoImovel.VENDIDO && antes.Situacao != SituacaoImovel.VENDIDO)
+            await Locacao.VendaComLocacao.AplicarAsync(db, audit, u, im, venda);
         // o código não muda na edição (nem trocando o tipo): é o mesmo do site, dos portais, do Drive e dos documentos
         im.Referencia = im.Codigo;
         im.NomeDrive = RegrasImovel.NomeDriveComCodigo(im.Codigo, im.NomeDrive);

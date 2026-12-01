@@ -442,14 +442,14 @@ public sealed class LocacaoRelatoriosService(IDbContextFactory<InovabensDb> fabr
         var paraAlugar = await imoveis.AsNoTracking().Where(i => i.ExcluidoEm == null
                 && (i.Finalidade == FinalidadeImovel.LOCACAO || i.Finalidade == FinalidadeImovel.AMBOS)
                 && i.Situacao != SituacaoImovel.VENDIDO && i.Situacao != SituacaoImovel.ARQUIVADO)
-            .Select(i => new { i.Id, i.Codigo, i.Titulo, i.PrecoLocacao, i.CriadoEm }).ToListAsync();
+            .Select(i => new { i.Id, i.Codigo, i.Titulo, i.NomeDrive, i.PrecoLocacao, i.CriadoEm }).ToListAsync();
         var ativos = contratos.Where(c => c.Status == StatusContratoLocacao.ATIVO).Select(c => c.ImovelId).ToHashSet();
         DateOnly VagoDesde(Guid imovel, DateTime criado, DateOnly? antesDe = null) =>
             contratos.Where(c => c.ImovelId == imovel && c.EncerradoEm != null && (antesDe is null || c.EncerradoEm <= antesDe))
                 .Max(c => c.EncerradoEm) ?? DateOnly.FromDateTime(DatasBR.DeUtc(criado));
         var vagos = paraAlugar.Where(i => !ativos.Contains(i.Id)).Select(i => (i, desde: VagoDesde(i.Id, i.CriadoEm))).OrderBy(x => x.desde).ToList();
         Formatar(RelatoriosService.Aba(wb, "Vacância", [("Imóvel", 10), ("Título", 40), ("Aluguel pedido", 14), ("Vago desde", 12), ("Dias vago", 10)],
-            [.. vagos.Select(x => new XLCellValue[] { x.i.Codigo, x.i.Titulo, x.i.PrecoLocacao is { } pl ? pl : Blank.Value, D(x.desde),
+            [.. vagos.Select(x => new XLCellValue[] { x.i.Codigo, Imoveis.RegrasImovel.NomeExibicao(x.i.NomeDrive, x.i.Titulo), x.i.PrecoLocacao is { } pl ? pl : Blank.Value, D(x.desde),
                 hoje.DayNumber - x.desde.DayNumber })]), [4], [3]);
         var criados = paraAlugar.ToDictionary(i => i.Id, i => i.CriadoEm);
         var alugados = contratos.Where(c => c.Inicio >= de && c.Inicio < ate && c.Status != StatusContratoLocacao.CANCELADO && c.Status != StatusContratoLocacao.RASCUNHO)

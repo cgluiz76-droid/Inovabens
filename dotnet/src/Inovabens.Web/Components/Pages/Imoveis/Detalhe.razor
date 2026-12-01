@@ -68,6 +68,7 @@ else
         </div>
     </div>
     <MensagemErro Texto="@Erro" />
+    @if (Sucesso is not null) { <p class="aviso-vinculo" role="status">@Sucesso</p> }
 
     <div class="abas">
         <button class="aba @(aba == Aba.Ficha ? "ativa" : "")" @onclick="() => aba = Aba.Ficha">Ficha</button>
@@ -107,6 +108,11 @@ else
         <button class="aba @(aba == Aba.Redes ? "ativa" : "")" @onclick="() => aba = Aba.Redes">Redes sociais</button>
         <button class="aba @(aba == Aba.Pagina ? "ativa" : "")" @onclick="() => aba = Aba.Pagina">Página</button>
     </div>
+
+    @if (vendaPendencias is not null)
+    {
+        <VendaLocacaoModal Pendencias="vendaPendencias" AoConfirmar="ConfirmarVenda" AoFechar="() => { vendaPendencias = null; vendaForm = null; }" />
+    }
 
     @* @key: ao ir de um imóvel para outro (link de lote, imóvel recebido em permuta) as abas são recriadas e recarregam *@
     <div class="conteudo-abas" @key="Id">
@@ -237,8 +243,32 @@ else
 
     private async Task Salvar(ImovelForm f)
     {
+        // virando Vendido com locação em aberto: antes de gravar, o aviso pede a justificativa e a decisão do contrato
+        if (f.Situacao == SituacaoImovel.VENDIDO && detalhe?.Dados.Situacao != SituacaoImovel.VENDIDO
+            && await Servico.PendenciasVendaAsync(Usuario, Id) is { Tem: true } p)
+        {
+            vendaPendencias = p;
+            vendaForm = f;
+            StateHasChanged(); // o salvar vem do formulário filho: sem isto a janela não aparece
+            throw new RegraNegocioException("venda", "O imóvel tem locação em aberto: confirme a venda na janela.");
+        }
         await Servico.AtualizarAsync(Usuario, Id, f);
         await Recarregar();
+    }
+
+    private PendenciasVenda? vendaPendencias;
+    private ImovelForm? vendaForm;
+
+    private async Task ConfirmarVenda(DecisaoVenda d)
+    {
+        await Servico.AtualizarAsync(Usuario, Id, vendaForm!, d);
+        vendaPendencias = null;
+        vendaForm = null;
+        await Recarregar();
+        Sucesso = d.ContinuarAdministracao == true
+            ? "Venda registrada. A administração continua com o comprador como locador/proprietário; o imóvel ficou como aluguel."
+            : "Venda registrada. As locações em aberto foram encerradas.";
+        StateHasChanged();
     }
 
     /// <summary>Exclusão com confirmação reforçada: lista o que vai junto, "Concordo" e senha (regra do sistema).</summary>

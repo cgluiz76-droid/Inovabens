@@ -48,15 +48,16 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
             q = q.Where(c => c.Numero == numero
                 || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel!.Codigo), like, @"\")
                 || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel.Titulo), like, @"\")
+                || EF.Functions.Like(FuncoesBusca.Normalizar(c.Imovel.NomeDrive), like, @"\")
                 || c.Partes.Any(p => EF.Functions.Like(FuncoesBusca.Normalizar(p.Pessoa!.NomeRazao), like, @"\")));
         }
         var linhas = await q.OrderByDescending(c => c.Numero).Select(c => new
         {
-            c.Id, c.Numero, c.ImovelId, c.Imovel!.Codigo, c.Imovel.Titulo, c.Status, c.Modalidade, c.ValorAluguel, c.Inicio, c.PrazoMeses,
+            c.Id, c.Numero, c.ImovelId, c.Imovel!.Codigo, c.Imovel.Titulo, c.Imovel.NomeDrive, c.Status, c.Modalidade, c.ValorAluguel, c.Inicio, c.PrazoMeses,
             Partes = c.Partes.Select(p => new { p.Papel, p.Pessoa!.NomeRazao }).ToList(),
             Atrasadas = db.FaturasLocacao.Count(f => f.ContratoId == c.Id && f.Status == StatusFaturaLocacao.ABERTA && f.Vencimento < hoje),
         }).ToListAsync();
-        return [.. linhas.Select(c => new ContratoLinha(c.Id, ContratoLocacao.CodigoDe(c.Numero), c.ImovelId, c.Codigo, c.Titulo, c.Status,
+        return [.. linhas.Select(c => new ContratoLinha(c.Id, ContratoLocacao.CodigoDe(c.Numero), c.ImovelId, c.Codigo, Imoveis.RegrasImovel.NomeExibicao(c.NomeDrive, c.Titulo), c.Status,
             c.Modalidade, c.ValorAluguel, c.Inicio, c.Inicio.AddMonths(c.PrazoMeses).AddDays(-1),
             Nomes(c.Partes.Where(p => p.Papel == PapelContratoLocacao.LOCATARIO).Select(p => p.NomeRazao)),
             Nomes(c.Partes.Where(p => p.Papel == PapelContratoLocacao.LOCADOR).Select(p => p.NomeRazao)), c.Atrasadas))];
@@ -90,7 +91,7 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
         await using var db = await fabrica.CreateDbContextAsync();
         var c = await Contrato(db, u, id, rastrear: false);
         var im = await db.Imoveis.AsNoTracking().Where(i => i.Id == c.ImovelId)
-            .Select(i => new { i.Codigo, i.Titulo, i.Logradouro, i.Numero, i.Complemento, i.Bairro, i.Cidade, i.Uf }).SingleAsync();
+            .Select(i => new { i.Codigo, i.Titulo, i.NomeDrive, i.Logradouro, i.Numero, i.Complemento, i.Bairro, i.Cidade, i.Uf }).SingleAsync();
         var partes = await db.ContratoLocacaoPartes.AsNoTracking().Where(p => p.ContratoId == id)
             .OrderBy(p => p.Papel).ThenByDescending(p => p.Percentual).ThenBy(p => p.Pessoa!.NomeRazao)
             .Select(p => new ParteDetalhe(p.PessoaId, p.Pessoa!.NomeRazao, p.Pessoa.CpfCnpj,
@@ -103,7 +104,7 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
             .OrderByDescending(h => h.Data).ThenByDescending(h => h.CriadoEm).ToListAsync();
         var endereco = string.Join(", ", new[] { im.Logradouro, im.Numero, im.Complemento, im.Bairro, im.Cidade, im.Uf }
             .Where(x => !string.IsNullOrWhiteSpace(x)));
-        return new(c, im.Codigo, im.Titulo, endereco.Length == 0 ? null : endereco, partes, faturas, repasses, retida, historico);
+        return new(c, im.Codigo, Imoveis.RegrasImovel.NomeExibicao(im.NomeDrive, im.Titulo), endereco.Length == 0 ? null : endereco, partes, faturas, repasses, retida, historico);
     }
 
     /// <summary>Contrato ativo do imóvel (aba do imóvel e site: "locado").</summary>
@@ -298,6 +299,57 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
     }
 
     /// <summary>Ativa o rascunho: confere as partes, marca o imóvel como locado e gera as primeiras faturas.</summary>
+    /// <summary>
+    /// Troca o(s) locador(es) do contrato ativo (ex.: o imóvel foi vendido e a administração continua com o comprador).
+    /// Os repasses já calculados ficam com quem era o dono; os próximos recebimentos vão para os novos locadores.
+    /// </summary>
+    public async Task TrocarLocadoresAsync(UsuarioAtual u, Guid id, IReadOnlyList<ParteForm> locadores, string? motivo)
+    {
+        u.Exigir(P.LocacaoEditar);
+        await using var db = await fabrica.CreateDbContextAsync();
+        var c = await Contrato(db, u, id);
+        await TrocarLocadores(db, audit, u, c, locadores, motivo);
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Comprador do imóvel (fechamento da venda), sugerido como novo locador.</summary>
+    public async Task<Opcao?> CompradorDoImovelAsync(UsuarioAtual u, Guid contratoId)
+    {
+        u.Exigir(P.LocacaoVer);
+        await using var db = await fabrica.CreateDbContextAsync();
+        var c = await Contrato(db, u, contratoId, rastrear: false);
+        return await db.FechamentosInvestimento.Where(f => f.ImovelId == c.ImovelId && f.CompradorId != null)
+            .Join(db.Pessoas, f => f.CompradorId, p => p.Id, (f, p) => new Opcao(p.Id, p.NomeRazao)).FirstOrDefaultAsync();
+    }
+
+    /// <summary>Troca os locadores do contrato ativo (sem gravar). Usado na tela e na venda do imóvel com administração mantida.</summary>
+    internal static async Task TrocarLocadores(InovabensDb db, AuditService audit, UsuarioAtual u, ContratoLocacao c, IReadOnlyList<ParteForm> locadores, string? motivo)
+    {
+        var id = c.Id;
+        if (c.Status != StatusContratoLocacao.ATIVO) throw new RegraNegocioException("_", "Só o contrato ativo troca de locador (no rascunho, edite as partes).");
+        var novos = locadores.Where(p => p.PessoaId is not null).GroupBy(p => p.PessoaId!.Value).Select(g => g.First()).ToList();
+        if (novos.Count == 0) throw new RegraNegocioException("locadores", "Informe o(s) novo(s) locador(es).");
+        if (c.Modalidade == ModalidadeLocacao.ADMINISTRACAO && novos.Sum(p => p.Percentual ?? 0) != 100)
+            throw new RegraNegocioException("locadores", "Os percentuais dos locadores precisam somar 100%.");
+        var pessoas = novos.Select(p => p.PessoaId!.Value).ToList();
+        var nomes = await db.Pessoas.Where(p => pessoas.Contains(p.Id) && p.ExcluidoEm == null).ToDictionaryAsync(p => p.Id, p => p.NomeRazao);
+        if (nomes.Count != pessoas.Count) throw new RegraNegocioException("locadores", "Pessoa inválida.");
+        var atuais = await db.ContratoLocacaoPartes.Include(p => p.Pessoa).Where(p => p.ContratoId == id && p.Papel == PapelContratoLocacao.LOCADOR).ToListAsync();
+        var antes = string.Join(", ", atuais.Select(p => $"{p.Pessoa!.NomeRazao} ({p.Percentual:0.##}%)"));
+        db.ContratoLocacaoPartes.RemoveRange(atuais);
+        db.ContratoLocacaoPartes.AddRange(novos.Select(p => new ContratoLocacaoParte
+            { ContratoId = id, PessoaId = p.PessoaId!.Value, Papel = PapelContratoLocacao.LOCADOR, Percentual = c.Modalidade == ModalidadeLocacao.ADMINISTRACAO ? p.Percentual : null }));
+        var depois = string.Join(", ", novos.Select(p => $"{nomes[p.PessoaId!.Value]} ({p.Percentual:0.##}%)"));
+        db.ContratoLocacaoHistorico.Add(new ContratoLocacaoHistorico
+        {
+            ContratoId = id, Tipo = TipoHistoricoLocacao.ADITIVO, Data = DatasBR.Hoje(), CriadoPor = u.Id,
+            Descricao = $"Troca de locador: {antes} → {depois}" + (Texto.Limpo(motivo) is { } m ? $". Motivo: {m}" : ""),
+        });
+        c.AtualizadoPor = u.Id;
+        c.AtualizadoEm = DateTime.UtcNow;
+        audit.Registrar(db, u.Id, "contratos_locacao", id, "TROCAR_LOCADOR", new { locadores = antes }, new { locadores = depois, motivo });
+    }
+
     public async Task AtivarAsync(UsuarioAtual u, Guid id)
     {
         u.Exigir(P.LocacaoEditar);

@@ -55,7 +55,7 @@ public sealed class TemporadaService(
         var futuras = await db.TemporadaReservas.Where(r => ids.Contains(r.ImovelId) && r.Saida >= hoje
                 && r.Status != StatusReserva.CANCELADA && r.Status != StatusReserva.PEDIDO)
             .GroupBy(r => r.ImovelId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
-        return [.. cfgs.Select(c => new TemporadaImovelLinha(c.ImovelId, c.Imovel!.Codigo, c.Imovel.Titulo, c.Ativo, c.Modalidade, c.Diaria,
+        return [.. cfgs.Select(c => new TemporadaImovelLinha(c.ImovelId, c.Imovel!.Codigo, Imoveis.RegrasImovel.NomeExibicao(c.Imovel.NomeDrive, c.Imovel.Titulo), c.Ativo, c.Modalidade, c.Diaria,
             c.ComissaoPct, Url($"temporada/ical/{c.IcalToken}.ics"),
             [.. cals.Where(x => x.ImovelId == c.ImovelId).Select(x => new CalendarioLinha(x.Id, x.Origem, x.Url, x.UltimaSincronizacao, x.Erro))],
             futuras.GetValueOrDefault(c.ImovelId), c.Imovel.Finalidade == FinalidadeImovel.VENDA, Encerrado(c.Imovel.Situacao)))];
@@ -231,7 +231,7 @@ public sealed class TemporadaService(
             .Select(p => new PagamentoReservaLinha(p.Id, p.Data, p.Valor, p.Forma,
                 db.ContasBancarias.Where(x => x.Id == p.ContaBancariaId).Select(x => x.Nome).FirstOrDefault(), p.EstornadoEm != null)).ToListAsync();
         var fax = c.FaxineiraId is { } f ? await db.Pessoas.Where(p => p.Id == f).Select(p => p.NomeRazao).SingleOrDefaultAsync() : null;
-        return new ReservaDetalhe(r, c.Imovel!.Codigo, c.Imovel.Titulo, ManutencaoService.Endereco(c.Imovel), c, pags, await Acerto(db, r, c), fax);
+        return new ReservaDetalhe(r, c.Imovel!.Codigo, Imoveis.RegrasImovel.NomeExibicao(c.Imovel.NomeDrive, c.Imovel.Titulo), ManutencaoService.Endereco(c.Imovel), c, pags, await Acerto(db, r, c), fax);
     }
 
     private static async Task<AcertoReserva> Acerto(InovabensDb db, TemporadaReserva r, TemporadaImovel c)
@@ -265,6 +265,7 @@ public sealed class TemporadaService(
         await using var db = await fabrica.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync();
         var c = await Config(db, u, form.ImovelId ?? Guid.Empty);
+        if (!c.Ativo) throw new RegraNegocioException(nameof(form.ImovelId), "Imóvel indisponível para temporada: torne-o disponível na configuração.");
         if (await db.Imoveis.AnyAsync(i => i.Id == c.ImovelId && (i.Situacao == SituacaoImovel.VENDIDO || i.Situacao == SituacaoImovel.ARQUIVADO)))
             throw new RegraNegocioException(nameof(form.ImovelId), "Imóvel vendido ou arquivado: não aceita reserva nova.");
         await Travar(db, c.ImovelId);

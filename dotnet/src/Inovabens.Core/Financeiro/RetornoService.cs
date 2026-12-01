@@ -104,7 +104,10 @@ public sealed class FechamentoService(IDbContextFactory<InovabensDb> fabrica, Au
         return FechamentoForm.De(f, rs, codigos);
     }
 
-    public async Task SalvarAsync(UsuarioAtual u, Guid imovelId, FechamentoForm form)
+    /// <summary>Locações em aberto que a venda afeta (a tela pede a decisão antes de registrar a venda).</summary>
+    public Task<Locacao.PendenciasVenda> PendenciasVendaAsync(UsuarioAtual u, Guid imovelId) => imoveis.PendenciasVendaAsync(u, imovelId);
+
+    public async Task SalvarAsync(UsuarioAtual u, Guid imovelId, FechamentoForm form, Locacao.DecisaoVenda? venda = null)
     {
         u.Exigir(P.FinanceiroInvestimento);
         Validacao.Validar(form);
@@ -114,6 +117,7 @@ public sealed class FechamentoService(IDbContextFactory<InovabensDb> fabrica, Au
         if (await db.Imoveis.AnyAsync(i => i.OrigemId == imovelId && i.ExcluidoEm == null))
             throw new RegraNegocioException("Fechamento", $"{im.Codigo} foi desmembrado: registre a venda em cada lote.");
         var f = await db.FechamentosInvestimento.SingleOrDefaultAsync(x => x.ImovelId == imovelId);
+        var primeiraVenda = f is null;
         if (f is null)
         {
             f = new FechamentoInvestimento { ImovelId = imovelId };
@@ -129,11 +133,15 @@ public sealed class FechamentoService(IDbContextFactory<InovabensDb> fabrica, Au
             audit.Registrar(db, u.Id, "fechamentos_investimento", imovelId, "ATUALIZAR", antes, ComLiquido(f));
         }
         f.AtualizadoPor = u.Id;
-        if (im.Situacao != SituacaoImovel.VENDIDO)
+        // vendido com a administração mantida vira aluguel (finalidade Locação): editar o fechamento depois não pergunta de novo
+        if (im.Situacao != SituacaoImovel.VENDIDO && (primeiraVenda || im.Finalidade != FinalidadeImovel.LOCACAO))
         {
             var antesImovel = im.Copia();
             im.Situacao = SituacaoImovel.VENDIDO;
             Imoveis.EmpreendimentosService.ExigirVendaPermitida(im);
+            // na administração mantida, o comprador do fechamento é o novo locador (se a tela não informou outro)
+            if (venda is not null) venda.CompradorId ??= form.CompradorId;
+            await Locacao.VendaComLocacao.AplicarAsync(db, audit, u, im, venda);
             audit.Registrar(db, u.Id, "imoveis", im.Id, "ATUALIZAR", antesImovel, im);
         }
         // o fechamento vai antes: as formas de recebimento apontam para ele (o EF não conhece essa chave e não ordena)

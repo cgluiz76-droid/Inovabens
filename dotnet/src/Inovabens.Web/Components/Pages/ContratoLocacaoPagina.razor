@@ -8,6 +8,7 @@
 @inject CobrancaBancariaService Cobranca
 @inject PortalService Portal
 @inject NavigationManager Nav
+@inject OpcoesService Opcoes
 
 @* Ficha do contrato: dados, partes, faturas mês a mês (receber, ajustar, recibo), repasses aos locadores e, na fase 3,
    reajuste, renovação/aditivo, preferência na venda, rescisão com acerto e o histórico do contrato. *@
@@ -41,6 +42,7 @@ else
             @if (PodeEditar && c.Status == StatusContratoLocacao.ATIVO)
             {
                 <button class="btn-ghost" @onclick="AbrirAditivo" title="Mais prazo ou novo valor, com registro no histórico">Renovar / aditivo</button>
+                <button class="btn-ghost" @onclick="AbrirTrocaLocador" title="Imóvel vendido com a administração mantida: o comprador passa a receber os repasses">Trocar locador</button>
                 <button class="btn-ghost" @onclick="AbrirPreferencia" title="Venda do imóvel locado: notificar o locatário (art. 27)">Preferência na venda</button>
                 <button class="btn-ghost" @onclick="AbrirRescisao">Rescindir / encerrar</button>
                 @if (!d.Faturas.Any(f => f.Pago > 0))
@@ -615,6 +617,34 @@ else
     </Modal>
 }
 
+@if (trocaLocadores is not null)
+{
+    <Modal Titulo="Trocar locador" AoFechar="() => trocaLocadores = null">
+        <div class="formulario">
+            <MensagemErro Texto="@Erro" />
+            <p class="pequeno mudo">Use quando o imóvel foi vendido e a administração continua com o comprador. Os repasses já
+                calculados ficam com o locador anterior; os próximos recebimentos repassam para os novos.</p>
+            @foreach (var p in trocaLocadores)
+            {
+                <div class="grade-2">
+                    <label class="campo"><span>Novo locador</span>
+                        <input class="input" list="troca-pessoas" value="@p.PessoaNome" placeholder="Digite o nome"
+                               @onchange="e => EscolherLocador(p, e.Value?.ToString())" /></label>
+                    <label class="campo"><span>% do repasse</span>
+                        <input class="input input-curto" type="number" step="0.01" min="0" max="100" @bind="p.Percentual" /></label>
+                </div>
+            }
+            <datalist id="troca-pessoas">@foreach (var x in pessoasTroca) { <option value="@x.Nome" /> }</datalist>
+            <button type="button" class="btn-ghost mini" @onclick="() => trocaLocadores.Add(new ParteForm { Papel = PapelContratoLocacao.LOCADOR })">+ Locador</button>
+            <label class="campo"><span>Motivo</span><input class="input" maxlength="300" @bind="motivoTroca" placeholder="Ex.: imóvel vendido a Fulano em 01/12/2026" /></label>
+            <div class="acoes-form">
+                <button type="button" class="btn-ghost" @onclick="() => trocaLocadores = null">Cancelar</button>
+                <button type="button" class="btn-primary" disabled="@Ocupado" @onclick="SalvarTrocaLocador">Trocar locador</button>
+            </div>
+        </div>
+    </Modal>
+}
+
 @if (cancelando is not null)
 {
     <Modal Titulo="@($"Cancelar a fatura de {cancelando.Competencia:MM/yyyy}")" AoFechar="() => cancelando = null">
@@ -1173,6 +1203,43 @@ else
             previa = null;
             await Carregar();
             Sucesso = "Reajuste aplicado. As faturas em aberto foram refeitas com o novo valor.";
+        }
+    }
+
+    /* ------------------------------ troca de locador ------------------------------ */
+
+    private List<ParteForm>? trocaLocadores;
+    private string? motivoTroca;
+    private IReadOnlyList<Opcao> pessoasTroca = [];
+
+    private async Task AbrirTrocaLocador()
+    {
+        await Executar(async () =>
+        {
+            if (pessoasTroca.Count == 0) pessoasTroca = await Opcoes.PessoasAsync(Usuario, 5000);
+            // o novo locador é o comprador do imóvel (quando a venda foi registrada no fechamento)
+            var comprador = await Servico.CompradorDoImovelAsync(Usuario, Id);
+            motivoTroca = comprador is null ? null : $"Imóvel vendido a {comprador.Nome}";
+            trocaLocadores = [new ParteForm { Papel = PapelContratoLocacao.LOCADOR, Percentual = 100, PessoaId = comprador?.Id, PessoaNome = comprador?.Nome }];
+        });
+    }
+
+    private void EscolherLocador(ParteForm p, string? nome)
+    {
+        var achada = pessoasTroca.FirstOrDefault(x => string.Equals(x.Nome, nome?.Trim(), StringComparison.OrdinalIgnoreCase));
+        p.PessoaId = achada?.Id;
+        p.PessoaNome = achada?.Nome ?? nome;
+        Erro = achada is null && !string.IsNullOrWhiteSpace(nome) ? $"\"{nome}\" não está no cadastro de pessoas: escolha da lista (cadastre antes em Pessoas)." : null;
+    }
+
+    private async Task SalvarTrocaLocador()
+    {
+        if (trocaLocadores is null) return;
+        if (await Executar(() => Servico.TrocarLocadoresAsync(Usuario, Id, trocaLocadores, motivoTroca)))
+        {
+            trocaLocadores = null;
+            await Carregar();
+            Sucesso = "Locador trocado. Os próximos recebimentos repassam para o novo locador.";
         }
     }
 

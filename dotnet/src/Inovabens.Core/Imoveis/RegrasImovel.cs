@@ -67,6 +67,16 @@ public static partial class RegrasImovel
     /// A pasta do imóvel no Drive sempre começa pelo código: "CA0060 - Casa São Francisco". Se o nome digitado já
     /// começar por um código (o mesmo, outro ou o IMV antigo), ele é trocado pelo código do imóvel.
     /// </summary>
+    /// <summary>
+    /// "Nome do Imóvel" para exibir ao lado do código (sem o código que a pasta do Drive leva na frente);
+    /// sem nome, o título do anúncio.
+    /// </summary>
+    public static string NomeExibicao(string? nomeDrive, string titulo)
+    {
+        var resto = CodigoNoInicio().Replace(NomePasta(nomeDrive) ?? "", "").Trim();
+        return resto.Length > 0 ? resto : titulo;
+    }
+
     public static string NomeDriveComCodigo(string codigo, string? nome)
     {
         var resto = CodigoNoInicio().Replace(NomePasta(nome) ?? "", "").Trim();
