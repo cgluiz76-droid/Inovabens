@@ -139,7 +139,7 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
         var contratos = faturas.Select(f => f.Id).ToList();
         var dados = await db.FaturasLocacao.AsNoTracking().Where(f => contratos.Contains(f.Id)).Select(f => new
         {
-            f.Id, f.ContratoId, f.Contrato!.Numero, f.Contrato.MultaAtrasoPct, f.Contrato.JurosMesPct, ImovelCodigo = f.Contrato.Imovel!.Codigo,
+            f.Id, f.ContratoId, f.Contrato!.Numero, f.Contrato.Modalidade, f.Contrato.MultaAtrasoPct, f.Contrato.JurosMesPct, ImovelCodigo = f.Contrato.Imovel!.Codigo,
             Locatario = f.Contrato.Partes.Where(p => p.Papel == PapelContratoLocacao.LOCATARIO)
                 .Select(p => new { p.Pessoa!.NomeRazao, Telefone = p.Pessoa.Whatsapp ?? p.Pessoa.Telefone }).FirstOrDefault(),
         }).ToDictionaryAsync(x => x.Id);
@@ -172,7 +172,7 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
             }
             var link = Texto.LinkWhatsapp(d.Locatario?.Telefone) is { } w ? $"{w}?text={Uri.EscapeDataString(msg)}" : null;
             linhas.Add(new(f.Id, d.ContratoId, ContratoLocacao.CodigoDe(d.Numero), d.ImovelCodigo, nome, d.Locatario?.Telefone,
-                f.Competencia, f.Vencimento, f.Saldo, Math.Max(0, dias), etapa, msg, link));
+                f.Competencia, f.Vencimento, f.Saldo, Math.Max(0, dias), etapa, msg, link, f.Pago, d.Modalidade == ModalidadeLocacao.PROPRIO));
         }
         return linhas;
     }
@@ -585,7 +585,9 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
                     PagamentoId = pg.Id, ContratoId = c.Id, PessoaId = r.PessoaId, Percentual = r.Percentual, Bruto = r.Bruto,
                     TaxaAdministracao = r.Taxa, Intermediacao = r.Intermediacao, Liquido = r.Liquido, DescontoManutencao = r.DescontoManutencao,
                     PrevistoPara = previsto,
-                    LancamentoEmpresaId = lr.Id,
+                    // líquido zero (ex.: intermediação levou o aluguel todo): nada a repassar, o lançamento zerado não é gravado
+                    LancamentoEmpresaId = r.Liquido == 0 ? null : lr.Id,
+                    PagoEm = r.Liquido == 0 ? data : null,
                 });
             }
             lancs.RemoveAll(l => l.Valor == 0);
@@ -628,7 +630,7 @@ public sealed partial class LocacaoService(IDbContextFactory<InovabensDb> fabric
         await Fatura(db, u, pg.FaturaId, rastrear: false);
         var repasses = await db.RepassesLocacao.Where(r => r.PagamentoId == pg.Id).ToListAsync();
         var idsRep = repasses.Where(r => r.LancamentoEmpresaId != null).Select(r => r.LancamentoEmpresaId!.Value).ToList();
-        if (repasses.Any(r => r.PagoEm != null)
+        if (repasses.Any(r => r.PagoEm != null && r.Liquido != 0)
             || await db.LancamentosEmpresa.AnyAsync(l => idsRep.Contains(l.Id) && l.ExcluidoEm == null && l.DataPagamento != null))
             throw new RegraNegocioException("_", "O repasse deste recebimento já foi pago: desfaça o pagamento do repasse antes.");
         var lancs = await db.LancamentosEmpresa.Where(l => pg.LancamentosEmpresaIds.Contains(l.Id) && l.ExcluidoEm == null).ToListAsync();

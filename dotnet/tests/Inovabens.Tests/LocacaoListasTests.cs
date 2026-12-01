@@ -108,6 +108,71 @@ public class LocacaoListasTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Intermediacao_que_leva_o_aluguel_todo_recebe_sem_erro_e_estorna()
+    {
+        var admin = await Admin();
+        var imovel = await Imovel(admin, FinalidadeImovel.LOCACAO, SituacaoImovel.DISPONIVEL);
+        var loc = S<LocacaoService>();
+        var form = await loc.NovoParaImovelAsync(admin, imovel);
+        var hoje = DatasBR.Hoje();
+        form.Inicio = new DateOnly(hoje.Year, hoje.Month, 1).AddMonths(-1);
+        form.ValorAluguel = 1000;
+        form.IntermediacaoValor = 5000; // primeiro aluguel inteiro fica com a imobiliária: repasse líquido zero
+        form.Partes.Clear();
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Dono") }), Papel = PapelContratoLocacao.LOCADOR, Percentual = 100 });
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Inquilino") }), Papel = PapelContratoLocacao.LOCATARIO });
+        var id = await loc.CriarAsync(admin, form);
+        await loc.AtivarAsync(admin, id);
+        var conta = await S<Inovabens.Core.Financeiro.FinanceiroEmpresaService>().CriarContaAsync(admin,
+            new Inovabens.Core.Financeiro.ContaBancariaForm { Nome = Unico("Conta"), DataSaldoInicial = new(2020, 1, 1) });
+        var f = (await loc.ObterAsync(admin, id)).Faturas[0];
+
+        var pg = await loc.ReceberAsync(admin, f.Id, new RecebimentoLocacaoForm { Data = hoje, Principal = f.Saldo, ContaBancariaId = conta });
+        var rep = Assert.Single((await loc.ObterAsync(admin, id)).Repasses);
+        Assert.Equal(0, rep.Liquido);
+        Assert.NotNull(rep.PagoEm); // nada a repassar: não fica pendente
+        Assert.DoesNotContain(await loc.RepassesAPagarAsync(admin), r => r.Id == rep.Id);
+
+        await loc.EstornarAsync(admin, pg); // repasse zerado não trava o estorno
+        Assert.Equal(StatusFaturaLocacao.ABERTA, (await loc.ObterAsync(admin, id)).Faturas[0].Status);
+    }
+
+    [Fact]
+    public async Task Faturas_em_aberto_aparecem_no_financeiro_como_a_receber_previsto()
+    {
+        var admin = await Admin();
+        var imovel = await Imovel(admin, FinalidadeImovel.LOCACAO, SituacaoImovel.DISPONIVEL);
+        var loc = S<LocacaoService>();
+        var form = await loc.NovoParaImovelAsync(admin, imovel);
+        form.Inicio = DatasBR.Hoje().AddMonths(-2);
+        form.Partes.Clear();
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = Unico("Dono") }), Papel = PapelContratoLocacao.LOCADOR, Percentual = 100 });
+        var inquilino = Unico("Inquilino");
+        form.Partes.Add(new ParteForm { PessoaId = await S<PessoasService>().CriarAsync(admin, new PessoaForm { NomeRazao = inquilino }), Papel = PapelContratoLocacao.LOCATARIO });
+        var id = await loc.CriarAsync(admin, form);
+        await loc.AtivarAsync(admin, id);
+        var faturas = (await loc.ObterAsync(admin, id)).Faturas;
+
+        var fin = S<Inovabens.Core.Financeiro.FinanceiroEmpresaService>();
+        var filtro = new Inovabens.Core.Financeiro.FiltroLancamentosEmpresa
+        {
+            De = faturas.Min(f => f.Vencimento), Ate = faturas.Max(f => f.Vencimento),
+            Situacao = Inovabens.Core.Financeiro.SituacaoFiltroEmpresa.EM_ABERTO, Busca = inquilino,
+        };
+        var previstas = (await fin.LancamentosAsync(admin, filtro)).Where(l => l.ContratoLocacaoId == id).ToList();
+        Assert.Equal(faturas.Count, previstas.Count);
+        Assert.All(previstas, l => { Assert.True(l.Previsto); Assert.True(l.Valor > 0); Assert.Equal(inquilino, l.PessoaNome); });
+
+        // filtro por conta bancária: previsto não tem conta, fica de fora
+        filtro.ContaId = Guid.NewGuid();
+        Assert.DoesNotContain(await fin.LancamentosAsync(admin, filtro), l => l.ContratoLocacaoId == id);
+
+        // a fatura vencida entra nos atrasados do painel
+        var painel = await fin.PainelAsync(admin);
+        Assert.True(painel.Atrasados >= faturas.Count(f => f.Vencimento < DatasBR.Hoje()));
+    }
+
+    [Fact]
     public async Task Laudo_e_contrato_por_link_do_drive_aparecem_no_imovel()
     {
         var admin = await Admin();

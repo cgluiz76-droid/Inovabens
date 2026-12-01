@@ -78,6 +78,8 @@
                                             <a class="btn-ghost mini" href="@c.LinkWhatsapp" target="_blank" rel="noopener" title="@c.Mensagem">WhatsApp</a>
                                         }
                                         else { <span class="pequeno mudo" title="@c.Mensagem">sem WhatsApp</span> }
+                                        <FaturaAcoes @key="c.FaturaId" FaturaId="c.FaturaId" Competencia="c.Competencia" Vencimento="c.Vencimento"
+                                                     Pago="c.Pago" Proprio="c.Proprio" AoAlterar="FaturaAlterada" />
                                     </td>
                                 </tr>
                             }
@@ -356,6 +358,12 @@
         if (form is null && Usuario.Pode(Permissoes.LocacaoEditar) && (PropostaQuery ?? ImovelQuery) is not null)
             await Executar(async () => form = PropostaQuery is { } p ? await Servico.NovoDaPropostaAsync(Usuario, p)
                 : await Servico.NovoParaImovelAsync(Usuario, ImovelQuery!.Value));
+    }
+
+    private async Task FaturaAlterada(string mensagem)
+    {
+        await Carregar();
+        Sucesso = mensagem;
     }
 
     private async Task Carregar()

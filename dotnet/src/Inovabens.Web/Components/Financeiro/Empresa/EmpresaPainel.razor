@@ -47,6 +47,7 @@ else
         <div class="kpi">
             <p class="rotulo-kpi">A receber em 30 dias</p>
             <p class="valor-kpi texto-ok">@Texto.Moeda(p.AReceber30)</p>
+            @if (p.AReceberPrevisto30 > 0) { <p class="contexto-kpi">@Texto.Moeda(p.AReceberPrevisto30) de aluguéis previstos</p> }
         </div>
         <div class="kpi">
             <p class="rotulo-kpi">A pagar em 30 dias</p>
@@ -102,7 +103,11 @@ else
                                     <td class="nowrap @(l.Atrasado(hoje) ? "texto-erro" : "")">@Texto.Data(l.Vencimento)</td>
                                     <td>@l.Descricao<p class="pequeno mudo">@l.Categoria</p></td>
                                     <td class="num @(l.Valor < 0 ? "texto-erro" : "texto-ok")">@Texto.Moeda(l.Valor)</td>
-                                    @if (PodeEditar)
+                                    @if (l.Previsto)
+                                    {
+                                        <td><a class="btn-ghost mini" href="@($"locacao/{l.ContratoLocacaoId}")">Abrir contrato</a></td>
+                                    }
+                                    else if (PodeEditar)
                                     {
                                         <td><button class="btn-primary mini" @onclick="() => pagando = l">@(l.Valor < 0 ? "Pagar" : "Receber")</button></td>
                                     }

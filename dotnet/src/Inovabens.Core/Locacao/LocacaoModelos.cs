@@ -42,7 +42,8 @@ public sealed record ContratoDetalhe(
 /// <summary>Uma linha da régua de cobrança: fatura em aberto com o texto pronto para o WhatsApp.</summary>
 public sealed record CobrancaLinha(
     Guid FaturaId, Guid ContratoId, string ContratoCodigo, string ImovelCodigo, string Locatario, string? Telefone,
-    DateOnly Competencia, DateOnly Vencimento, decimal Saldo, int DiasAtraso, string Etapa, string Mensagem, string? LinkWhatsapp);
+    DateOnly Competencia, DateOnly Vencimento, decimal Saldo, int DiasAtraso, string Etapa, string Mensagem, string? LinkWhatsapp,
+    decimal Pago = 0, bool Proprio = false);
 
 public sealed record PainelLocacao(
     int ContratosAtivos, int Rascunhos, decimal AluguelMensal, int FaturasAtrasadas, decimal ValorAtrasado,

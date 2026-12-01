@@ -1,0 +1,193 @@
+@inherits ComponenteBase
+@inject LocacaoService Servico
+
+@* Ações de uma fatura em aberto fora do contrato (aba Cobrança): 2ª via, receber, + item e cancelar.
+   Mesmas regras da tela do contrato; ao concluir, avisa a tela para recarregar a lista. *@
+
+<a class="btn-ghost mini" href="@($"locacao/fatura/{FaturaId}/segunda-via.pdf")" download
+   title="Fatura em PDF; vencida, sai com multa e juros até hoje">2ª via</a>
+@if (PodeReceber)
+{
+    <button class="btn-primary mini" @onclick="AbrirRecebimento">Receber</button>
+    <button class="btn-ghost mini" @onclick="AbrirItem">+ Item</button>
+    @if (Pago == 0)
+    {
+        <button class="btn-ghost mini" @onclick="() => { cancelando = true; motivo = null; Erro = null; }">Cancelar</button>
+    }
+}
+
+@if (recebendo)
+{
+    <Modal Titulo="@($"Receber aluguel de {Competencia:MM/yyyy}")" AoFechar="() => recebendo = false">
+        <EditForm Model="receb" OnValidSubmit="Receber" class="formulario">
+            <DataAnnotationsValidator />
+            <MensagemErro Texto="@Erro" />
+            <p class="pequeno">Saldo da fatura: <b>@Texto.Moeda(saldo)</b> · vencimento @Texto.Data(Vencimento)
+                @if (diasAtraso > 0) { <span class="texto-erro"> · @diasAtraso dia(s) de atraso</span> }</p>
+            <div class="grade-2">
+                <label class="campo">
+                    <span>Data do recebimento</span>
+                    <InputDate class="input" @bind-Value="receb.Data" @bind-Value:after="Simular" />
+                    <ValidationMessage For="() => receb.Data" />
+                </label>
+                <label class="campo">
+                    <span>Valor abatido da fatura</span>
+                    <InputNumber class="input" @bind-Value="receb.Principal" @bind-Value:after="Simular" step="0.01" />
+                    <ValidationMessage For="() => receb.Principal" />
+                </label>
+                <label class="campo"><span>Multa</span><InputNumber class="input" @bind-Value="receb.Multa" step="0.01" /></label>
+                <label class="campo"><span>Juros</span><InputNumber class="input" @bind-Value="receb.Juros" step="0.01" /></label>
+                <label class="campo">
+                    <span>Entrou na conta</span>
+                    <select class="input" @bind="receb.ContaBancariaId">
+                        <option value="">@(Proprio ? "Não informar" : "Selecione…")</option>
+                        @foreach (var x in contas) { <option value="@x.Id">@x.Nome</option> }
+                    </select>
+                </label>
+                <label class="campo">
+                    <span>Forma</span>
+                    <InputText class="input" list="formas-recebimento-cobranca" maxlength="30" @bind-Value="receb.Forma" />
+                    <datalist id="formas-recebimento-cobranca"><option value="Pix" /><option value="Boleto" /><option value="Transferência" /><option value="Dinheiro" /></datalist>
+                </label>
+            </div>
+            <label class="campo"><span>Observação</span><InputText class="input" maxlength="300" @bind-Value="receb.Observacao" /></label>
+            <p class="pequeno">Total recebido: <b>@Texto.Moeda((receb.Principal ?? 0) + receb.Multa + receb.Juros)</b>.
+                Multa e juros sugeridos pelo contrato; ajuste se combinou outro valor (ex.: feriado no vencimento).</p>
+            <div class="acoes-form">
+                <button type="button" class="btn-ghost" @onclick="() => recebendo = false">Cancelar</button>
+                <button type="submit" class="btn-primary" disabled="@Ocupado">Registrar recebimento</button>
+            </div>
+        </EditForm>
+    </Modal>
+}
+
+@if (incluindoItem)
+{
+    <Modal Titulo="@($"Item na fatura de {Competencia:MM/yyyy}")" AoFechar="() => incluindoItem = false">
+        <EditForm Model="item" OnValidSubmit="SalvarItem" class="formulario">
+            <DataAnnotationsValidator />
+            <MensagemErro Texto="@Erro" />
+            <div class="grade-2">
+                <label class="campo">
+                    <span>Tipo</span>
+                    <select class="input" @bind="item.Tipo">
+                        <option value="@TipoItemFatura.OUTRO">Cobrança extra (repassada ao proprietário)</option>
+                        <option value="@TipoItemFatura.DESCONTO">Desconto (reduz o aluguel)</option>
+                        <option value="@TipoItemFatura.CONDOMINIO">Condomínio</option>
+                        <option value="@TipoItemFatura.IPTU">IPTU</option>
+                        <option value="@TipoItemFatura.SEGURO_INCENDIO">Seguro incêndio</option>
+                    </select>
+                </label>
+                <label class="campo">
+                    <span>Valor</span>
+                    <InputNumber class="input" @bind-Value="item.Valor" step="0.01" />
+                    <ValidationMessage For="() => item.Valor" />
+                </label>
+            </div>
+            <label class="campo">
+                <span>Descrição (aparece no recibo)</span>
+                <InputText class="input" maxlength="200" @bind-Value="item.Descricao" />
+                <ValidationMessage For="() => item.Descricao" />
+            </label>
+            <div class="acoes-form">
+                <button type="button" class="btn-ghost" @onclick="() => incluindoItem = false">Cancelar</button>
+                <button type="submit" class="btn-primary" disabled="@Ocupado">Incluir</button>
+            </div>
+        </EditForm>
+    </Modal>
+}
+
+@if (cancelando)
+{
+    <Modal Titulo="@($"Cancelar a fatura de {Competencia:MM/yyyy}")" AoFechar="() => cancelando = false">
+        <div class="formulario">
+            <MensagemErro Texto="@Erro" />
+            <label class="campo"><span>Motivo</span><input class="input" maxlength="300" @bind="motivo" /></label>
+            <div class="acoes-form">
+                <button class="btn-ghost" @onclick="() => cancelando = false">Voltar</button>
+                <button class="btn-perigo" disabled="@Ocupado" @onclick="CancelarFatura">Cancelar fatura</button>
+            </div>
+        </div>
+    </Modal>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid FaturaId { get; set; }
+    [Parameter] public DateOnly Competencia { get; set; }
+    [Parameter] public DateOnly Vencimento { get; set; }
+    /// <summary>Já recebido (principal): com recebimento a fatura não pode ser cancelada, só estornada no contrato.</summary>
+    [Parameter] public decimal Pago { get; set; }
+    /// <summary>Imóvel próprio: a conta de entrada é opcional.</summary>
+    [Parameter] public bool Proprio { get; set; }
+    /// <summary>Ação concluída (mensagem para a tela); a tela recarrega a lista.</summary>
+    [Parameter] public EventCallback<string> AoAlterar { get; set; }
+
+    private bool recebendo, incluindoItem, cancelando;
+    private RecebimentoLocacaoForm receb = new();
+    private ItemAvulsoForm item = new();
+    private IReadOnlyList<Opcao> contas = [];
+    private decimal saldo;
+    private int diasAtraso;
+    private string? motivo;
+    private bool PodeReceber => Usuario.Pode(Permissoes.LocacaoReceber);
+
+    private async Task AbrirRecebimento()
+    {
+        await Executar(async () =>
+        {
+            if (contas.Count == 0) contas = await Servico.ContasBancariasAsync(Usuario);
+            receb = new RecebimentoLocacaoForm { Data = DatasBR.Hoje(), ContaBancariaId = contas.FirstOrDefault()?.Id };
+            recebendo = true;
+            await Simular(true);
+        });
+    }
+
+    private Task Simular() => Simular(false);
+
+    private async Task Simular(bool preencherValor)
+    {
+        if (!recebendo || receb.Data is null) return;
+        var (s, a) = await Servico.SimularRecebimentoAsync(Usuario, FaturaId, receb.Data.Value);
+        saldo = s;
+        if (preencherValor || receb.Principal is null) receb.Principal = s;
+        // multa e juros sobre o valor que está sendo pago (proporcional no pagamento parcial)
+        var fracao = s == 0 ? 0 : Math.Min(1, (receb.Principal ?? 0) / s);
+        receb.Multa = decimal.Round(a.Multa * fracao, 2);
+        receb.Juros = decimal.Round(a.Juros * fracao, 2);
+        diasAtraso = a.DiasAtraso;
+    }
+
+    private async Task Receber()
+    {
+        if (await Executar(() => Servico.ReceberAsync(Usuario, FaturaId, receb)))
+        {
+            recebendo = false;
+            await AoAlterar.InvokeAsync($"Recebimento de {Competencia:MM/yyyy} registrado. O recibo está no contrato.");
+        }
+    }
+
+    private void AbrirItem()
+    {
+        Erro = null;
+        item = new ItemAvulsoForm();
+        incluindoItem = true;
+    }
+
+    private async Task SalvarItem()
+    {
+        if (await Executar(() => Servico.AdicionarItemAsync(Usuario, FaturaId, item)))
+        {
+            incluindoItem = false;
+            await AoAlterar.InvokeAsync($"Item incluído na fatura de {Competencia:MM/yyyy}.");
+        }
+    }
+
+    private async Task CancelarFatura()
+    {
+        if (await Executar(() => Servico.CancelarFaturaAsync(Usuario, FaturaId, motivo ?? "")))
+        {
+            cancelando = false;
+            await AoAlterar.InvokeAsync($"Fatura de {Competencia:MM/yyyy} cancelada.");
+        }
+    }
+}

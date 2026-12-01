@@ -92,18 +92,24 @@
                             <td>
                                 @if (l.Transferencia) { <span class="mudo">⇄ Transferência</span><p class="pequeno mudo">@(l.Valor < 0 ? "para" : "de") @contrapartes.GetValueOrDefault(l.Id)</p> }
                                 else if (l.DoImovel) { <span class="mudo">🏠 @l.Categoria</span><p class="pequeno mudo">livro caixa do imóvel</p> }
+                                else if (l.Previsto) { <span class="mudo">@l.Categoria</span><p class="pequeno mudo">fatura do contrato; lança ao receber</p> }
                                 else { @l.Categoria }
                             </td>
                             <td>@(l.Conta ?? "—")</td>
                             <td>
                                 @if (l.Pago) { <span class="badge badge-ok">@(l.Valor < 0 ? "Pago" : "Recebido")</span> }
                                 else if (l.Atrasado(hoje)) { <span class="badge badge-alerta">Atrasado</span> }
+                                else if (l.Previsto) { <span class="badge">Previsto</span> }
                                 else { <span class="badge">Em aberto</span> }
                                 @if (l.Conciliado) { <span class="badge badge-ok" title="Confirmado pelo extrato do banco">✓ banco</span> }
                             </td>
                             <td class="num @(l.Valor < 0 ? "texto-erro" : "texto-ok")">@Texto.Moeda(l.Valor)</td>
                             <td class="nowrap">
-                                @if (l.DoImovel)
+                                @if (l.Previsto)
+                                {
+                                    <a class="btn-ghost mini" href="@($"locacao/{l.ContratoLocacaoId}")" title="Receba a fatura no contrato: lá ela vira aluguel, taxa e repasse">Abrir contrato</a>
+                                }
+                                else if (l.DoImovel)
                                 {
                                     <a class="btn-ghost mini" href="@($"imoveis/{l.ImovelId}?aba=lancamentos")" title="Este lançamento é do livro caixa do imóvel: edite lá">Abrir imóvel</a>
                                 }

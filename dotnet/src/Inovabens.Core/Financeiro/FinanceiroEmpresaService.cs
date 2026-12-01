@@ -19,8 +19,10 @@ public sealed record LancamentoEmpresaLinha(
     Guid Id, string Descricao, decimal Valor, DateOnly Vencimento, DateOnly? DataPagamento, DateOnly Competencia,
     Guid? CategoriaId, string? Categoria, GrupoCategoriaEmpresa? Grupo, Guid? ContaId, string? Conta,
     Guid? TransferenciaId, string? PessoaNome, Guid? ImovelId, string? ImovelCodigo, string? Documento, string? Parcela,
-    string? Observacao, bool Conciliado = false, bool DoImovel = false)
+    string? Observacao, bool Conciliado = false, bool DoImovel = false, Guid? ContratoLocacaoId = null)
 {
+    /// <summary>Fatura de aluguel em aberto (a receber previsto): só vira lançamento quando é recebida na Locação.</summary>
+    public bool Previsto => ContratoLocacaoId is not null;
     public bool Pago => DataPagamento is not null;
     public bool Atrasado(DateOnly hoje) => DataPagamento is null && Vencimento < hoje;
     public bool Transferencia => TransferenciaId is not null;
@@ -47,7 +49,7 @@ public sealed record PainelFinanceiroEmpresa(
     decimal Disponivel, decimal DividaCartoes, decimal Terceiros, decimal Proprio,
     decimal AReceber30, decimal APagar30, int Atrasados, decimal AtrasadosValor,
     IReadOnlyList<LancamentoEmpresaLinha> Proximos, IReadOnlyList<TerceirosPorImovel> TerceirosImoveis,
-    decimal ReceitaMes, decimal DespesaMes, decimal ResultadoMes);
+    decimal ReceitaMes, decimal DespesaMes, decimal ResultadoMes, decimal AReceberPrevisto30 = 0);
 
 public enum NivelDre { GRUPO, CATEGORIA, TOTAL }
 
@@ -442,7 +444,42 @@ public sealed class FinanceiroEmpresaService(IDbContextFactory<InovabensDb> fabr
         var linhas = await Linhas(q.OrderBy(l => l.DataPagamento ?? l.Vencimento).ThenBy(l => l.CriadoEm).Take(LimiteLista));
         // lançamentos de imóvel que passaram (ou vão passar) por uma conta da imobiliária: aparecem para o extrato fechar
         if (f.CategoriaId is null) linhas.AddRange(await DosImoveis(db, f, hoje));
+        // faturas de aluguel em aberto: a receber previsto (sem conta, ainda não entrou dinheiro)
+        if (f.CategoriaId is null && f.ContaId is null && f.Situacao != SituacaoFiltroEmpresa.PAGOS)
+        {
+            var previstas = f.Situacao == SituacaoFiltroEmpresa.ATRASADOS
+                ? await FaturasPrevistas(db, null, hoje.AddDays(-1))
+                : await FaturasPrevistas(db, f.De, f.Ate);
+            if (Texto.Limpo(f.Busca) is { } termo)
+            {
+                var t = Texto.SemAcento(termo);
+                previstas = [.. previstas.Where(l => new[] { l.Descricao, l.PessoaNome, l.ImovelCodigo }.Any(x => x is not null && Texto.SemAcento(x).Contains(t)))];
+            }
+            linhas.AddRange(previstas);
+        }
         return [.. linhas.OrderBy(l => l.DataPagamento ?? l.Vencimento)];
+    }
+
+    /// <summary>
+    /// Faturas de aluguel em aberto, pelo saldo (itens menos o já recebido). Não gravam lançamento: no recebimento a
+    /// Locação lança o aluguel, a taxa e o repasse; assim desconto, cancelamento ou estorno não deixam lançamento órfão.
+    /// </summary>
+    private static async Task<List<LancamentoEmpresaLinha>> FaturasPrevistas(InovabensDb db, DateOnly? de, DateOnly? ate)
+    {
+        var q = db.FaturasLocacao.AsNoTracking().Where(f => f.Status == StatusFaturaLocacao.ABERTA);
+        if (de is { } d) q = q.Where(f => f.Vencimento >= d);
+        if (ate is { } a) q = q.Where(f => f.Vencimento <= a);
+        var faturas = await q.OrderBy(f => f.Vencimento).Take(LimiteLista).Select(f => new
+        {
+            f.Id, f.ContratoId, f.Vencimento, f.Competencia, f.Rescisao, f.Contrato!.Numero, f.Contrato.ImovelId, Imovel = f.Contrato.Imovel!.Codigo,
+            Itens = f.Itens.Sum(i => i.Valor),
+            Recebido = f.Pagamentos.Where(p => p.EstornadoEm == null).Sum(p => p.Principal),
+            Locatario = f.Contrato.Partes.Where(p => p.Papel == PapelContratoLocacao.LOCATARIO).Select(p => p.Pessoa!.NomeRazao).FirstOrDefault(),
+        }).ToListAsync();
+        return [.. faturas.Where(f => f.Itens - f.Recebido > 0).Select(f => new LancamentoEmpresaLinha(
+            f.Id, $"{(f.Rescisao ? "Acerto de rescisão" : $"Aluguel {f.Competencia:MM/yyyy}")} — {ContratoLocacao.CodigoDe(f.Numero)}",
+            f.Itens - f.Recebido, f.Vencimento, null, f.Competencia, null, "Locação · a receber previsto", null, null, null, null,
+            f.Locatario, f.ImovelId, f.Imovel, null, null, null, ContratoLocacaoId: f.ContratoId))];
     }
 
     private static async Task<List<LancamentoEmpresaLinha>> DosImoveis(InovabensDb db, FiltroLancamentosEmpresa f, DateOnly hoje)
@@ -699,8 +736,11 @@ public sealed class FinanceiroEmpresaService(IDbContextFactory<InovabensDb> fabr
         var limite = hoje.AddDays(30);
         var abertos = await ativos.Where(l => l.DataPagamento == null && l.Vencimento <= limite)
             .Select(l => new { l.Valor, l.Vencimento }).ToListAsync();
-        var proximos = await Linhas(ativos.Where(l => l.DataPagamento == null && l.Vencimento <= limite)
-            .OrderBy(l => l.Vencimento).Take(15));
+        // faturas de aluguel em aberto entram como a receber previsto
+        var previstas = await FaturasPrevistas(db, null, limite);
+        abertos.AddRange(previstas.Select(l => new { l.Valor, l.Vencimento }));
+        var proximos = (await Linhas(ativos.Where(l => l.DataPagamento == null && l.Vencimento <= limite)
+            .OrderBy(l => l.Vencimento).Take(15))).Concat(previstas).OrderBy(l => l.Vencimento).Take(15).ToList();
 
         var mes = MesDe(hoje);
         var doMes = await ativos.Where(l => l.Competencia == mes && l.Categoria != null
@@ -714,7 +754,7 @@ public sealed class FinanceiroEmpresaService(IDbContextFactory<InovabensDb> fabr
             -abertos.Where(a => a.Valor < 0 && a.Vencimento >= hoje).Sum(a => a.Valor),
             abertos.Count(a => a.Vencimento < hoje), abertos.Where(a => a.Vencimento < hoje).Sum(a => a.Valor),
             proximos, [.. terceiros.Where(t => t.Saldo != 0).OrderByDescending(t => t.Saldo)],
-            receita, despesa, receita - despesa);
+            receita, despesa, receita - despesa, previstas.Where(l => l.Vencimento >= hoje).Sum(l => l.Valor));
     }
 
     /// <summary>DRE por competência (inclui o que ainda não foi pago): receitas, deduções, custos, despesas e financeiro.</summary>
