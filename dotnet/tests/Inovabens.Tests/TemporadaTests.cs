@@ -38,12 +38,15 @@ public class IcalTests
     public void So_aceita_https_publico(string url, bool ok) => Assert.Equal(ok, TemporadaService.UrlCalendarioValida(url));
 
     [Fact]
-    public void Diaria_de_fim_de_semana_nas_noites_de_sexta_e_sabado()
+    public void Diaria_de_fim_de_semana_nas_noites_de_sexta_a_domingo()
     {
         var c = new TemporadaImovel { Diaria = 200, DiariaFimSemana = 300 };
         var sexta = new DateOnly(2027, 1, 8); // sexta-feira
         Assert.Equal(DayOfWeek.Friday, sexta.DayOfWeek);
-        Assert.Equal(800, TemporadaService.CalcularDiarias(c, sexta, sexta.AddDays(3))); // sex 300 + sáb 300 + dom 200
+        Assert.Equal(900, TemporadaService.CalcularDiarias(c, sexta, sexta.AddDays(3))); // sex 300 + sáb 300 + dom 300
+        Assert.Equal(1300, TemporadaService.CalcularDiarias(c, sexta.AddDays(-1), sexta.AddDays(4))); // qui 200 + sex/sáb/dom 900 + seg 200
+        Assert.Equal(["diária(s) de segunda a quinta", "diária(s) de sexta a domingo"],
+            TemporadaService.Faixas(c, sexta.AddDays(-1), sexta.AddDays(4)).Select(x => x.Rotulo).ToList());
         // conta detalhada: qua e qui de semana + sex e sáb de fim de semana
         var f = TemporadaService.Faixas(c, sexta.AddDays(-2), sexta.AddDays(2));
         Assert.Equal([(2, 200m, 400m), (2, 300m, 600m)], f.Select(x => (x.Noites, x.Diaria, x.Total)).ToList());
@@ -275,7 +278,7 @@ public class TemporadaTests : IAsyncLifetime
     {
         var (admin, imovel, dono, conta) = await Cenario();
         var t = S<TemporadaService>();
-        var sexta = Sexta();
+        var sexta = Sexta().AddDays(-1); // quinta: qui 200 + sex 300 + sáb 300 = 800
 
         var cot = await t.CotarAsync(imovel, sexta, sexta.AddDays(3));
         Assert.True(cot.Disponivel);

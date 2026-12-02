@@ -159,12 +159,12 @@ public sealed class TemporadaService(
 
     /* ------------------------------- preço ------------------------------- */
 
-    /// <summary>Diárias da estadia: noites de sexta e sábado pela diária de fim de semana, se houver.</summary>
+    /// <summary>Diárias da estadia: noites de segunda a quinta pela diária; de sexta a domingo pela de fim de semana, se houver.</summary>
     public static decimal CalcularDiarias(TemporadaImovel c, DateOnly entrada, DateOnly saida)
     {
         decimal total = 0;
         for (var d = entrada; d < saida; d = d.AddDays(1))
-            total += c.DiariaFimSemana is { } fs && d.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday ? fs : c.Diaria;
+            total += c.DiariaFimSemana is { } fs && FimDeSemana(d) ? fs : c.Diaria;
         return total;
     }
 
@@ -196,15 +196,18 @@ public sealed class TemporadaService(
         return new Cotacao(noites, CalcularDiarias(c, entrada, saida), c.TaxaLimpeza, c.Caucao, motivo is null, motivo, Faixas(c, entrada, saida));
     }
 
+    /// <summary>Noite de fim de semana (sexta, sábado e domingo): usa a diária de fim de semana.</summary>
+    public static bool FimDeSemana(DateOnly noite) => noite.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday or DayOfWeek.Sunday;
+
     /// <summary>Noites agrupadas por preço (semana × fim de semana) para mostrar a conta ao visitante.</summary>
     public static IReadOnlyList<FaixaDiaria> Faixas(TemporadaImovel c, DateOnly entrada, DateOnly saida)
     {
         int semana = 0, fim = 0;
         for (var d = entrada; d < saida; d = d.AddDays(1))
-            if (c.DiariaFimSemana is not null && d.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday) fim++; else semana++;
+            if (c.DiariaFimSemana is not null && FimDeSemana(d)) fim++; else semana++;
         var faixas = new List<FaixaDiaria>();
-        if (semana > 0) faixas.Add(new(c.DiariaFimSemana is null ? "diária(s)" : "diária(s) de semana", semana, c.Diaria));
-        if (fim > 0) faixas.Add(new("diária(s) de fim de semana (sexta e sábado)", fim, c.DiariaFimSemana!.Value));
+        if (semana > 0) faixas.Add(new(c.DiariaFimSemana is null ? "diária(s)" : "diária(s) de segunda a quinta", semana, c.Diaria));
+        if (fim > 0) faixas.Add(new("diária(s) de sexta a domingo", fim, c.DiariaFimSemana!.Value));
         return faixas;
     }
 
@@ -711,7 +714,8 @@ public sealed class TemporadaService(
         foreach (var o in ocupadas)
             for (var d = o.Entrada < hoje ? hoje : o.Entrada; d <= o.Saida; d = d.AddDays(1)) dias.Add(d); // a saída também fica reservada
         var im = detalhe.Dados;
-        return new TemporadaPublica(imovelId, im.Codigo, im.Titulo, im.Cidade, c.Diaria, c.DiariaFimSemana, c.MinimoNoites, c.HospedesMax,
+        // no site, a temporada mostra sempre o Nome do Imóvel (sem o código na frente)
+        return new TemporadaPublica(imovelId, im.Codigo, RegrasImovel.NomeExibicao(im.NomeDrive, im.Titulo), im.Cidade, c.Diaria, c.DiariaFimSemana, c.MinimoNoites, c.HospedesMax,
             c.TaxaLimpeza, c.Caucao, c.Checkin, c.Checkout, c.Regras, dias);
     }
 

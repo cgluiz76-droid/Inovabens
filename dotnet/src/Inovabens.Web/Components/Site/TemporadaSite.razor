@@ -26,7 +26,12 @@
         <section class="bloco">
             <h2>Condições</h2>
             <ul class="temporada-precos">
-                <li><b>@Texto.Moeda(T.Diaria)</b> a diária@(T.DiariaFimSemana is { } fs && fs != T.Diaria ? $" · {Texto.Moeda(fs)} sexta e sábado" : "")</li>
+                @if (T.DiariaFimSemana is { } fs && fs != T.Diaria)
+                {
+                    <li><b>@Texto.Moeda(T.Diaria)</b> a diária de segunda a quinta</li>
+                    <li><b>@Texto.Moeda(fs)</b> a diária de sexta a domingo</li>
+                }
+                else { <li><b>@Texto.Moeda(T.Diaria)</b> a diária</li> }
                 <li>Mínimo de @T.MinimoNoites noite(s) · até @T.HospedesMax hóspede(s)</li>
                 <li>Check-in a partir das @T.Checkin · check-out até @T.Checkout</li>
                 @if (T.TaxaLimpeza > 0) { <li>Taxa de limpeza: @Texto.Moeda(T.TaxaLimpeza)</li> }
@@ -48,7 +53,7 @@
         <section class="bloco" id="disponibilidade">
             <h2>Disponibilidade</h2>
             <p class="mudo"><span class="temporada-leg livre"></span> livre <span class="temporada-leg ocupado"></span> ocupado
-                · clique no dia da entrada e depois no da saída (mínimo de @T.MinimoNoites noite(s)). O dia da saída fica reservado, mas não é cobrado.</p>
+                · clique no dia da entrada e depois no da saída (mínimo de @T.MinimoNoites noite(s)).</p>
             @if (Entrada is { } ent && SaidaOk is null)
             {
                 @if (Saida is { } sInv && Cotacao is { Disponivel: false } ci)
@@ -100,7 +105,7 @@
             else if (Cotacao is { } c)
             {
                 <p>Entrada <b>@Texto.Data(Entrada!.Value)</b> (check-in a partir das @T.Checkin) · saída <b>@Texto.Data(Saida!.Value)</b>
-                    (check-out até @T.Checkout) · @c.Noites noite(s). O dia da saída fica reservado, mas não é cobrado.</p>
+                    (check-out até @T.Checkout) · @c.Noites noite(s).</p>
                 <table class="temporada-conta">
                     <tbody>
                         @foreach (var f in c.Faixas ?? [])

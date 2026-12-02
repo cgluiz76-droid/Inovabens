@@ -199,7 +199,8 @@ public sealed class ImoveisService(
             ? await db.TemporadaImoveis.Where(t => ids.Contains(t.ImovelId)).ToDictionaryAsync(t => t.ImovelId, t => t.Diaria)
             : [];
 
-        return [.. imoveis.Select(i => new VitrineItem(i.Id, i.Referencia ?? i.Codigo, i.Titulo, i.Subtipo ?? i.Tipo,
+        // temporada: o cartão mostra o Nome do Imóvel
+        return [.. imoveis.Select(i => new VitrineItem(i.Id, i.Referencia ?? i.Codigo, f.Temporada ? RegrasImovel.NomeExibicao(i.NomeDrive, i.Titulo) : i.Titulo, i.Subtipo ?? i.Tipo,
             locados.Contains(i.Id) ? FinalidadeImovel.VENDA : i.Finalidade,
             i.Cidade, i.Bairro, i.Uf, aPartir.TryGetValue(i.Id, out var min) ? min : i.PrecoVenda, locados.Contains(i.Id) ? null : i.PrecoLocacao,
             i.Quartos, i.Suites, i.Vagas, i.AreaConstruidaM2 ?? i.AreaTerrenoM2 ?? i.AreaTotalM2 ?? i.AreaUtilM2, capas.GetValueOrDefault(i.Id),

@@ -250,7 +250,7 @@ else
                     </select>
                 </label>
                 <label class="campo"><span>Diária</span><InputNumber class="input" step="0.01" @bind-Value="config.Diaria" /><ValidationMessage For="() => config.Diaria" /></label>
-                <label class="campo" title="Noites de sexta e sábado"><span>Diária fim de semana</span>
+                <label class="campo" title="Noites de sexta, sábado e domingo"><span>Diária sexta a domingo</span>
                     <InputNumber class="input" step="0.01" @bind-Value="config.DiariaFimSemana" placeholder="= diária" /></label>
                 <label class="campo"><span>Mínimo de noites</span><InputNumber class="input" @bind-Value="config.MinimoNoites" /><ValidationMessage For="() => config.MinimoNoites" /></label>
                 <label class="campo"><span>Hóspedes (máx.)</span><InputNumber class="input" @bind-Value="config.HospedesMax" /></label>
