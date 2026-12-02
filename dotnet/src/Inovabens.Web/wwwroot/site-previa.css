@@ -347,8 +347,6 @@ button { font: inherit; color: inherit; }
 .temporada-grade a:hover, .temporada-grade a:focus-visible { outline: 2px solid var(--ouro); outline-offset: -2px; }
 /* saída: reservada, mas sem diária */
 .temporada-grade .saida { background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--ouro) 22%, transparent) 4px 8px); }
-.temporada-capa { display: block; margin: 12px 0 4px; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; background: var(--sup-2); }
-.temporada-capa img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .temporada-conta { border-collapse: collapse; margin: 8px 0; min-width: min(100%, 420px); }
 .temporada-conta td { padding: 4px 0; border-bottom: 1px solid var(--sup-2); }
 .temporada-conta td:last-child { text-align: right; padding-left: 16px; white-space: nowrap; }

@@ -287,6 +287,8 @@ public sealed class MidiaAlteracao
     public int? Ordem { get; set; }
     public bool? Capa { get; set; }
     public bool? Publica { get; set; }
+    public bool? Temporada { get; set; }
+    public bool? CapaTemporada { get; set; }
 }
 
 public sealed class RegularizacaoForm : IValidatableObject

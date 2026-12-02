@@ -144,6 +144,10 @@ public class ImovelMidia
     public bool Capa { get; set; }
     /// <summary>Marcada pelo usuário para ir ao site (só fotos e vídeos); fotos públicas ganham cópia no R2.</summary>
     public bool Publica { get; set; }
+    /// <summary>Escolhida para a página de temporada do site (pode não ser pública na venda); também ganha cópia no R2.</summary>
+    public bool Temporada { get; set; }
+    /// <summary>Capa da página e do cartão de temporada (uma por imóvel; pode diferir da capa de venda).</summary>
+    public bool CapaTemporada { get; set; }
     public DateTime CriadoEm { get; set; } = DateTime.UtcNow;
     /// <summary>Foto como foi enviada, guardada quando o Magnific gera a versão melhorada (que vira ArquivoChave).</summary>
     public string? ArquivoOriginalChave { get; set; }

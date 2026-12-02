@@ -34,7 +34,7 @@ public sealed class PublicacaoFotosService(
     /// <summary>Estado da foto em relação ao site.</summary>
     public static SituacaoPublicacao Situacao(ImovelMidia m) => m switch
     {
-        { Tipo: not TipoMidia.FOTO } or { Publica: false } => SituacaoPublicacao.Privada,
+        { Tipo: not TipoMidia.FOTO } or { Publica: false, Temporada: false } => SituacaoPublicacao.Privada,
         { PublicacaoErro: not null } when m.PublicadaArquivo == m.ArquivoChave => SituacaoPublicacao.Falha,
         { PublicaChave: not null } when m.PublicadaArquivo == m.ArquivoChave => SituacaoPublicacao.Publicada,
         _ => SituacaoPublicacao.Pendente,
@@ -47,7 +47,7 @@ public sealed class PublicacaoFotosService(
         await using var db = await fabrica.CreateDbContextAsync(ct);
 
         var aPublicar = await db.ImovelMidias
-            .Where(m => m.Tipo == TipoMidia.FOTO && m.Publica && m.ArquivoChave != ""
+            .Where(m => m.Tipo == TipoMidia.FOTO && (m.Publica || m.Temporada) && m.ArquivoChave != ""
                 && m.PublicadaArquivo != m.ArquivoChave
                 // espera o Magnific terminar para não publicar duas vezes
                 && (m.MelhoriaStatus == null || (m.MelhoriaStatus != StatusMelhoria.PENDENTE && m.MelhoriaStatus != StatusMelhoria.PROCESSANDO))
@@ -99,7 +99,7 @@ public sealed class PublicacaoFotosService(
 
         var aRetirar = await db.ImovelMidias
             .Where(m => m.PublicaChave != null
-                && (!m.Publica || m.Tipo != TipoMidia.FOTO || !db.Imoveis.Any(i => i.Id == m.ImovelId && i.ExcluidoEm == null)))
+                && (!(m.Publica || m.Temporada) || m.Tipo != TipoMidia.FOTO || !db.Imoveis.Any(i => i.Id == m.ImovelId && i.ExcluidoEm == null)))
             .Take(PorRodada * 5)
             .ToListAsync(ct);
         foreach (var m in aRetirar)

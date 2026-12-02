@@ -1,0 +1,92 @@
+@* Galeria de fotos do site com ampliação (mesmo visual da ficha do imóvel): até 5 fotos em grade, "Ver as N fotos"
+   e a janela de fotos com setas, teclado e arrastar. Usada na página de temporada, com as fotos escolhidas para ela. *@
+
+@if (Fotos.Count == 0)
+{
+    <div class="galeria poucas">
+        <div class="principal"><img src="img/sem-foto.svg" alt="Imóvel sem foto" /></div>
+    </div>
+}
+else
+{
+    <div class="galeria @(Fotos.Count < 5 ? "poucas" : "")">
+        @foreach (var (f, k) in Fotos.Take(Fotos.Count < 5 ? 1 : 5).Select((f, k) => (f, k)))
+        {
+            <button type="button" class="@(k == 0 ? "principal" : "")" data-luz="@k" aria-label="Ampliar foto @(k + 1) de @Fotos.Count">
+                @if (Fotos.Count < 5)
+                {
+                    @* foto sozinha: aparece inteira; as laterais ficam com a própria foto desfocada *@
+                    <img class="fundo" src="@f.Pequena" alt="" aria-hidden="true" decoding="async" />
+                }
+                <img src="@f.Src" srcset="@f.Srcset" sizes="@(k == 0 ? "(max-width: 760px) 100vw, 50vw" : "(max-width: 760px) 50vw, 25vw")"
+                     alt="@(f.Legenda ?? Titulo)" loading="@(k == 0 ? "eager" : "lazy")" fetchpriority="@(k == 0 ? "high" : "auto")" decoding="@(k == 0 ? "sync" : "async")" />
+            </button>
+        }
+        <button type="button" class="ver-todas" data-luz="0"><svg class="ico"><use href="#i-fotos" /></svg> Ver as @Fotos.Count fotos</button>
+    </div>
+
+    <dialog class="luz" id="luz" aria-label="Fotos do imóvel">
+        <div class="luz-topo"><span class="num" id="luzConta"></span><button type="button" class="btn-ico" id="luzFechar" aria-label="Fechar">✕</button></div>
+        <div class="luz-palco">
+            <button type="button" class="luz-nav ant" id="luzAnt" aria-label="Foto anterior">‹</button>
+            <img id="luzFoto" alt="" />
+            <button type="button" class="luz-nav prox" id="luzProx" aria-label="Próxima foto">›</button>
+        </div>
+        <div class="luz-legenda" id="luzLegenda"></div>
+    </dialog>
+    <script id="fotos-dados" type="application/json">@((MarkupString)FotosJson)</script>
+    <script>
+        (() => {
+            const fotos = JSON.parse(document.getElementById("fotos-dados").textContent);
+            const luz = document.getElementById("luz"), img = document.getElementById("luzFoto");
+            let atual = 0;
+            const mostrar = k => {
+                atual = (k + fotos.length) % fotos.length;
+                img.src = fotos[atual].src;
+                img.alt = fotos[atual].legenda || "";
+                document.getElementById("luzLegenda").textContent = fotos[atual].legenda || "";
+                document.getElementById("luzConta").textContent = `${atual + 1} / ${fotos.length}`;
+                new Image().src = fotos[(atual + 1) % fotos.length].src;
+            };
+            document.querySelectorAll("[data-luz]").forEach(b => b.addEventListener("click", () => { mostrar(+b.dataset.luz); luz.showModal(); }));
+            document.getElementById("luzAnt").onclick = () => mostrar(atual - 1);
+            document.getElementById("luzProx").onclick = () => mostrar(atual + 1);
+            document.getElementById("luzFechar").onclick = () => luz.close();
+            luz.addEventListener("keydown", e => { if (e.key === "ArrowLeft") mostrar(atual - 1); if (e.key === "ArrowRight") mostrar(atual + 1); });
+            let x0 = null;
+            luz.addEventListener("touchstart", e => x0 = e.touches[0].clientX, { passive: true });
+            luz.addEventListener("touchend", e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) mostrar(atual + (dx < 0 ? 1 : -1)); x0 = null; });
+        })();
+    </script>
+}
+
+@code {
+    /// <summary>Fotos na ordem de exibição (a primeira é a capa).</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<MidiaDetalhe> Midias { get; set; } = [];
+    /// <summary>Texto alternativo das fotos sem legenda.</summary>
+    [Parameter] public string Titulo { get; set; } = "";
+
+    /// <param name="Src">Foto grande (1200 px).</param>
+    /// <param name="Pequena">400 px: fundos desfocados e telas pequenas.</param>
+    /// <param name="Media">800 px: a principal no celular.</param>
+    public sealed record FotoSite(string Src, string Pequena, string? Media, string? Legenda)
+    {
+        public string Srcset => Pequena == Src ? Src
+            : Media is null ? $"{Pequena} 400w, {Src} 1200w" : $"{Pequena} 400w, {Media} 800w, {Src} 1200w";
+    }
+
+    private List<FotoSite> Fotos = [];
+    private string FotosJson = "[]";
+
+    /// <summary>Converte as mídias em fotos do site (a página usa a primeira como imagem de compartilhamento).</summary>
+    public static List<FotoSite> De(IEnumerable<MidiaDetalhe> midias) =>
+        [.. midias.Where(m => m.Midia.Tipo == TipoMidia.FOTO && m.Url is not null)
+            .Select(m => new FotoSite(m.Tela ?? m.Url!, m.Miniatura ?? m.Tela ?? m.Url!, m.Media, m.Midia.Legenda))];
+
+    protected override void OnParametersSet()
+    {
+        Fotos = De(Midias);
+        FotosJson = System.Text.Json.JsonSerializer.Serialize(Fotos.Select(f => new { src = f.Src, legenda = f.Legenda }))
+            .Replace("<", "\\u003c"); // dentro de <script>: nunca fecha a tag
+    }
+}

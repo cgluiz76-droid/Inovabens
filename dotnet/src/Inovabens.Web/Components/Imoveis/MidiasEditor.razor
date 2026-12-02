@@ -66,6 +66,10 @@
                     <a class="midia-arquivo" href="@(m.Url ?? "#")" target="_blank" rel="noreferrer">@Texto.Rotulo(m.Midia.Tipo)</a>
                 }
                 <p class="pequeno truncar" title="@m.Midia.NomeOriginal">@(m.Midia.Legenda ?? m.Midia.NomeOriginal)@(m.Midia.Capa ? " · capa" : "")</p>
+                @if (m.Midia.Temporada)
+                {
+                    <p class="pequeno publicacao">🏖 Temporada@(m.Midia.CapaTemporada ? " · capa da temporada" : "")</p>
+                }
                 @if (m.NomeSubpasta is { } sub)
                 {
                     <p class="pequeno mudo truncar">📁 @sub</p>
@@ -115,6 +119,15 @@
                             <button class="btn-ghost mini" disabled="@Ocupado"
                                     title="@(m.Midia.Publica ? "Retira a foto do site (continua no Drive)" : "Publica a foto no site e nos portais")"
                                     @onclick="() => AlternarPublica(m.Midia)">@(m.Midia.Publica ? "Tornar privada" : "Tornar pública")</button>
+                            @* fotos da página de temporada: sem nenhuma marcada, a temporada usa as públicas *@
+                            <button class="btn-ghost mini" disabled="@Ocupado"
+                                    title="@(m.Midia.Temporada ? "Retira a foto da página de temporada" : "Mostra a foto na página de temporada do site")"
+                                    @onclick="() => AlterarTemporada(m.Midia.Id, new MidiaAlteracao { Temporada = !m.Midia.Temporada })">@(m.Midia.Temporada ? "Tirar da temporada" : "Temporada")</button>
+                            @if (!m.Midia.CapaTemporada)
+                            {
+                                <button class="btn-ghost mini" disabled="@Ocupado" title="Capa da página e do cartão de temporada"
+                                        @onclick="() => AlterarTemporada(m.Midia.Id, new MidiaAlteracao { CapaTemporada = true })">Capa temporada</button>
+                            }
                         }
                         @if (m.Midia.ArquivoOriginalChave is not null)
                         {
@@ -315,6 +328,13 @@
     private async Task DefinirCapa(Guid midiaId)
     {
         if (await Executar(() => Servico.AtualizarMidiaAsync(Usuario, midiaId, new MidiaAlteracao { Capa = true }))) await Atualizar();
+    }
+
+    private async Task AlterarTemporada(Guid midiaId, MidiaAlteracao alteracao)
+    {
+        if (!await Executar(() => Servico.AtualizarMidiaAsync(Usuario, midiaId, alteracao))) return;
+        midias = await Servico.MidiasAsync(Usuario, Detalhe.Dados.Id);
+        Acompanhar();
     }
 
     private async Task AlternarPublica(ImovelMidia m)

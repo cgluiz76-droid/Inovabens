@@ -186,9 +186,11 @@ public sealed class ImoveisService(
 
         var ids = imoveis.Select(i => i.Id).ToList();
         var fotos = await db.ImovelMidias.AsNoTracking()
-            .Where(m => ids.Contains(m.ImovelId) && m.Publica && m.Tipo == TipoMidia.FOTO && m.ArquivoChave != null && m.ArquivoChave != "")
+            .Where(m => ids.Contains(m.ImovelId) && (m.Publica || f.Temporada && m.Temporada) && m.Tipo == TipoMidia.FOTO && m.ArquivoChave != null && m.ArquivoChave != "")
             .OrderByDescending(m => m.Capa).ThenBy(m => m.Ordem).ToListAsync();
-        var capas = fotos.GroupBy(m => m.ImovelId).ToDictionary(g => g.Key, g => Detalhar(g.First(), site) is var d ? d.Miniatura ?? d.Url : null);
+        // temporada: a capa da temporada (ou, sem fotos marcadas, a capa de venda)
+        var capas = fotos.GroupBy(m => m.ImovelId).ToDictionary(g => g.Key,
+            g => (f.Temporada ? FotosDaTemporada(g).FirstOrDefault() : g.First()) is { } c && Detalhar(c, site) is var d ? d.Miniatura ?? d.Url : null);
         // empreendimento em lotes: o preço do cartão é o do lote disponível mais barato ("a partir de")
         var aPartir = await QuadroEmpreendimento.APartirDeAsync(db, ids);
         var locados = (await db.ContratosLocacao.Where(c => ids.Contains(c.ImovelId) && c.Status == StatusContratoLocacao.ATIVO)
@@ -235,13 +237,37 @@ public sealed class ImoveisService(
     }
 
     /// <summary>
+    /// Fotos da página de temporada: as marcadas para a temporada (capa da temporada primeiro) ou, sem nenhuma marcada,
+    /// as públicas de venda (capa primeiro). Mesma ordem da venda.
+    /// </summary>
+    /// <param name="site">Visitante sem login: endereços públicos (R2 ou site/foto).</param>
+    public async Task<IReadOnlyList<MidiaDetalhe>> FotosTemporadaAsync(Guid imovelId, bool site, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var fotos = await db.ImovelMidias.AsNoTracking()
+            .Where(m => m.ImovelId == imovelId && (m.Publica || m.Temporada) && m.Tipo == TipoMidia.FOTO && m.ArquivoChave != null && m.ArquivoChave != "")
+            .ToListAsync(ct);
+        return [.. FotosDaTemporada(fotos).Select(m => Detalhar(m, site))];
+    }
+
+    /// <summary>Regra das fotos da temporada sobre as fotos públicas/temporada de um imóvel.</summary>
+    internal static IEnumerable<ImovelMidia> FotosDaTemporada(IEnumerable<ImovelMidia> fotos)
+    {
+        var lista = fotos.ToList();
+        return lista.Any(m => m.Temporada)
+            ? lista.Where(m => m.Temporada).OrderByDescending(m => m.CapaTemporada).ThenBy(m => m.Ordem)
+            : lista.Where(m => m.Publica).OrderByDescending(m => m.Capa).ThenBy(m => m.Ordem);
+    }
+
+    /// <summary>
     /// Foto que o site aberto pode entregar sem login: pública, ainda a foto atual da mídia, de imóvel que está no site.
     /// Só confere (sem baixar): a rota usa a versão reduzida em memória e só baixa o original quando ela não existe.
     /// </summary>
     public async Task<bool> FotoNoSiteAsync(Guid midiaId, string arquivo, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
-        return await db.ImovelMidias.AsNoTracking().AnyAsync(m => m.Id == midiaId && m.Publica && m.Tipo == TipoMidia.FOTO
+        // pública (venda) ou escolhida para a temporada
+        return await db.ImovelMidias.AsNoTracking().AnyAsync(m => m.Id == midiaId && (m.Publica || m.Temporada) && m.Tipo == TipoMidia.FOTO
             && m.ArquivoChave == arquivo
             && db.Imoveis.Any(i => i.Id == m.ImovelId && i.ExcluidoEm == null && i.DivulgarSite && i.Situacao == SituacaoImovel.DISPONIVEL), ct);
     }
@@ -631,6 +657,24 @@ public sealed class ImoveisService(
         if (b.Legenda is not null) m.Legenda = Texto.Limpo(b.Legenda);
         if (b.Ordem is { } o) m.Ordem = Math.Max(0, o);
         if (b.Capa is { } capa) m.Capa = capa;
+        if (b.CapaTemporada == true)
+            await db.ImovelMidias.Where(x => x.ImovelId == m.ImovelId && x.Id != m.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.CapaTemporada, false));
+        if ((b.Temporada == true || b.CapaTemporada == true) && m.Tipo != TipoMidia.FOTO)
+            throw new RegraNegocioException("temporada", "Só fotos entram na temporada.");
+        var antesVisivel = m.Publica || m.Temporada;
+        if (b.Temporada is { } tem)
+        {
+            m.Temporada = tem;
+            if (!tem) m.CapaTemporada = false;     // saiu da temporada: deixa de ser a capa dela
+        }
+        if (b.CapaTemporada is { } ct)
+        {
+            m.CapaTemporada = ct;
+            if (ct) m.Temporada = true;            // capa da temporada está sempre nas fotos dela
+        }
+        // passou a aparecer só pela temporada: tenta publicar no R2 (a rotina publica ou retira)
+        if (!antesVisivel && m.Temporada && m.PublicaChave is null) { m.PublicadaArquivo = null; m.PublicacaoErro = null; }
         if (b.Publica is { } pub && pub != m.Publica)
         {
             if (pub && m.Tipo is not (TipoMidia.FOTO or TipoMidia.VIDEO))

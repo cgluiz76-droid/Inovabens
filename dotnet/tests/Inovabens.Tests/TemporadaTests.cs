@@ -189,6 +189,34 @@ public class TemporadaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Fotos_da_temporada_escolhidas_com_capa_propria_ou_as_publicas()
+    {
+        var (admin, imovel, _, _) = await Cenario();
+        var s = S<ImoveisService>();
+        var a = new ImovelMidia { ImovelId = imovel, ArquivoChave = "a", Ordem = 0, Capa = true, Publica = true };
+        var b = new ImovelMidia { ImovelId = imovel, ArquivoChave = "b", Ordem = 1, Publica = true };
+        var c = new ImovelMidia { ImovelId = imovel, ArquivoChave = "c", Ordem = 2 }; // privada na venda
+        await using (var db = await S<IDbContextFactory<InovabensDb>>().CreateDbContextAsync())
+        {
+            db.ImovelMidias.AddRange(a, b, c);
+            await db.SaveChangesAsync();
+        }
+        async Task<string[]> Fotos() => [.. (await s.FotosTemporadaAsync(imovel, site: true)).Select(m => m.Midia.ArquivoChave)];
+
+        Assert.Equal(["a", "b"], await Fotos()); // nenhuma escolhida: as públicas de venda
+        await s.AtualizarMidiaAsync(admin, c.Id, new MidiaAlteracao { CapaTemporada = true }); // capa da temporada entra na temporada
+        Assert.Equal(["c"], await Fotos());
+        await s.AtualizarMidiaAsync(admin, b.Id, new MidiaAlteracao { Temporada = true });
+        Assert.Equal(["c", "b"], await Fotos()); // capa da temporada primeiro, depois a ordem da venda
+        await s.AtualizarMidiaAsync(admin, b.Id, new MidiaAlteracao { CapaTemporada = true }); // uma capa só
+        Assert.Equal(["b", "c"], await Fotos());
+        await s.AtualizarMidiaAsync(admin, b.Id, new MidiaAlteracao { Temporada = false }); // sai da temporada e perde a capa dela
+        Assert.Equal(["c"], await Fotos());
+        await using (var db = await S<IDbContextFactory<InovabensDb>>().CreateDbContextAsync())
+            Assert.False((await db.ImovelMidias.SingleAsync(m => m.Id == b.Id)).CapaTemporada);
+    }
+
+    [Fact]
     public async Task Venda_com_temporada_pode_continuar_com_o_comprador_como_proprietario()
     {
         var admin = await Admin();

@@ -3,25 +3,28 @@
    "Pedir reserva" envia (POST) e volta com o código.
    O pedido não bloqueia as datas: a equipe confirma e combina o pagamento. *@
 
-<SiteMoldura Ativo="temporada" Titulo="@($"Temporada · {T.Titulo}")" Imagem="@Capa?.Src" Descricao="@($"Aluguel por temporada em {T.Cidade}: diária a partir de {Texto.Moeda(T.Diaria)}.")"
+<SiteMoldura Ativo="temporada" Titulo="@($"Temporada · {T.Titulo}")" Imagem="@Imagem" Descricao="@($"Aluguel por temporada em {T.Cidade}: diária a partir de {Texto.Moeda(T.Diaria)}.")"
              Canonico="@($"site/temporada/{T.ImovelId}")" DadosEstruturados="@([AnuncioSite.TemporadaJsonLd(Op, T)])" MensagemWhatsapp="@($"Olá! Vi no site o imóvel {T.Codigo} para temporada e gostaria de reservar.")">
-    <main class="miolo" style="padding-block: 28px; max-width: 860px">
+    @* mesmo formato da ficha de venda/aluguel: galeria (fotos escolhidas para a temporada), cabeçalho e coluna de contato *@
+    <main class="miolo imovel-pag">
         <nav class="trilha" aria-label="Você está em">
-            <a href="site">Início</a><span>›</span><a href="site/imoveis?finalidade=temporada">Temporada</a><span>›</span><span aria-current="page">@T.Codigo</span>
+            <a href="site">Início</a><span>›</span><a href="site/imoveis?finalidade=temporada">Temporada</a>
+            @if (T.Cidade is not null) { <span>›</span><span>@T.Cidade</span> }
+            <span>›</span><span aria-current="page">@T.Codigo</span>
         </nav>
-        @* foto de capa antes das datas; as demais fotos ficam na ficha do imóvel *@
-        @if (Capa is { } capa)
-        {
-            <a class="temporada-capa" href="@($"site/imovel/{T.ImovelId}")" title="Ver todas as fotos">
-                <img src="@capa.Src" srcset="@capa.Srcset" sizes="(max-width: 860px) 100vw, 860px" alt="@(capa.Legenda ?? T.Titulo)"
-                     width="860" height="480" fetchpriority="high" decoding="sync" />
-            </a>
-        }
-        <section class="bloco">
+
+        <GaleriaSite Midias="Fotos" Titulo="@T.Titulo" />
+
+        <div class="cab-imovel">
             <span class="rotulo">Aluguel por temporada · @T.Codigo</span>
-            <h1 style="font-size: 1.5rem">@T.Titulo</h1>
-            @if (T.Cidade is not null) { <p class="mudo">@T.Cidade</p> }
-            <p><a href="@($"site/imovel/{T.ImovelId}")">Ver todas as fotos e detalhes do imóvel</a></p>
+            <h1>@T.Titulo</h1>
+            @if (T.Cidade is not null) { <div class="local"><svg class="ico"><use href="#i-pino" /></svg>@T.Cidade</div> }
+        </div>
+
+        <div class="imovel-grade">
+        <div style="min-width:0">
+        <section class="bloco">
+            <h2>Condições</h2>
             <ul class="temporada-precos">
                 <li><b>@Texto.Moeda(T.Diaria)</b> a diária@(T.DiariaFimSemana is { } fs && fs != T.Diaria ? $" · {Texto.Moeda(fs)} sexta e sábado" : "")</li>
                 <li>Mínimo de @T.MinimoNoites noite(s) · até @T.HospedesMax hóspede(s)</li>
@@ -30,6 +33,7 @@
                 @if (T.Caucao > 0) { <li>Caução (devolvida após a saída): @Texto.Moeda(T.Caucao)</li> }
             </ul>
             @if (T.Regras is { } regras) { <h2 style="font-size: 1.05rem; margin-top: 12px">Regras da casa</h2><p style="white-space: pre-line">@regras</p> }
+            <p><a href="@($"site/imovel/{T.ImovelId}")">Ver os detalhes do imóvel</a></p>
         </section>
 
         @if (Codigo is { } cod)
@@ -137,6 +141,17 @@
             </form>
             }
         </section>
+        </div>
+            <aside class="contato" aria-label="Fale com a Inovabens">
+                <div>
+                    <span class="mudo" style="font-size:.82rem">Diária a partir de</span>
+                    <div class="preco num">@Texto.Moeda(Math.Min(T.Diaria, T.DiariaFimSemana ?? T.Diaria))</div>
+                    <div class="mudo num" style="font-size:.84rem">Mínimo de @T.MinimoNoites noite(s) · até @T.HospedesMax hóspede(s)</div>
+                </div>
+                <a class="btn btn-ouro" href="@($"site/temporada/{T.ImovelId}#disponibilidade")" style="width:100%">Escolher as datas</a>
+                <a class="btn btn-zap" href="@LinkWhatsapp" target="_blank" rel="noopener" style="width:100%"><svg class="ico"><use href="#i-zap" /></svg> Conversar no WhatsApp</a>
+            </aside>
+        </div>
     </main>
 </SiteMoldura>
 
@@ -144,8 +159,8 @@
 
 @code {
     [Parameter, EditorRequired] public TemporadaPublica T { get; set; } = default!;
-    /// <summary>Fotos públicas do imóvel: a página mostra só a capa.</summary>
-    [Parameter] public ImovelDetalhe? Detalhe { get; set; }
+    /// <summary>Fotos da temporada (as escolhidas para ela ou, sem nenhuma, as públicas), capa primeiro.</summary>
+    [Parameter] public IReadOnlyList<MidiaDetalhe> Fotos { get; set; } = [];
     [Parameter] public DateOnly? Entrada { get; set; }
     [Parameter] public DateOnly? Saida { get; set; }
     [Parameter] public Cotacao? Cotacao { get; set; }
@@ -154,15 +169,10 @@
 
     private readonly DateOnly hoje = DatasBR.Hoje();
 
-    private sealed record FotoCapa(string Src, string Srcset, string? Legenda);
-
-    /// <summary>Capa entre as fotos públicas (a marcada como capa; senão a primeira da ordem).</summary>
-    private FotoCapa? Capa => Detalhe?.Midias.Where(m => m.Midia.Publica && m.Midia.Tipo == TipoMidia.FOTO && m.Url is not null)
-        .OrderByDescending(m => m.Midia.Capa).ThenBy(m => m.Midia.Ordem)
-        .Select(m => new FotoCapa(m.Tela ?? m.Url!,
-            string.Join(", ", new[] { (m.Miniatura, 400), (m.Media, 800), (m.Tela ?? m.Url, 1200) }.Where(x => x.Item1 is not null).Select(x => $"{x.Item1} {x.Item2}w").Distinct()),
-            m.Midia.Legenda))
-        .FirstOrDefault();
+    /// <summary>Capa da temporada: imagem de compartilhamento da página.</summary>
+    private string? Imagem => Fotos.Count > 0 ? Fotos[0].Tela ?? Fotos[0].Url : null;
+    private string LinkWhatsapp => $"https://wa.me/{SiteMoldura.Whatsapp}?text="
+        + Uri.EscapeDataString($"Olá! Vi no site o imóvel {T.Codigo} para temporada e gostaria de reservar.");
 
     /// <summary>Saída aceita: só quando a cotação fecha (mínimo de noites e datas livres); senão volta a pedir a saída.</summary>
     private DateOnly? SaidaOk => Cotacao is { Disponivel: true } ? Saida : null;

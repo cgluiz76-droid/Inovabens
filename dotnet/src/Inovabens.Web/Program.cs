@@ -506,7 +506,7 @@ site.MapGet("temporada/{id:guid}", async (Guid id, DateOnly? entrada, DateOnly? 
         ? await t.CotarAsync(id, e, sa, null, c.RequestAborted) : null;
     c.Response.Headers.CacheControl = "private, no-store"; // dias livres mudam a cada reserva
     return new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<Inovabens.Web.Components.Site.TemporadaSite>(
-        new { T = pub, Detalhe = d, Entrada = entrada, Saida = saida, Cotacao = cot, Codigo = ok, Erro = erro });
+        new { T = pub, Fotos = await s.FotosTemporadaAsync(id, site: !(u is not null && u.Pode(Permissoes.ImoveisVer)), c.RequestAborted), Entrada = entrada, Saida = saida, Cotacao = cot, Codigo = ok, Erro = erro });
 });
 site.MapPost("temporada/{id:guid}", async (Guid id, HttpContext c, TemporadaService t) =>
 {
