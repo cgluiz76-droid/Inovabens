@@ -649,6 +649,8 @@ tr.cancelado td { color: var(--mudo); text-decoration: line-through; }
 /* lead do WhatsApp sem imóvel vinculado */
 .cartao-lead.vincular { border-left: 3px solid var(--ok); }
 .aviso-vinculo { color: var(--ok); font-weight: 600; }
+/* confirmação ao hóspede: texto pronto para copiar (cor e peso normais para ler) */
+.confirmacao-hospede textarea { width: 100%; max-width: 640px; color: var(--texto); font-weight: 400; margin-block: var(--e-2); display: block; }
 /* Cartão BPO (lançamento → responsável financeiro) */
 .selo-bpo { display: inline-block; margin-top: var(--e-1); font-size: .75rem; color: var(--ok); background: var(--ok-fundo); border: 1px solid var(--ok-borda); border-radius: 999px; padding: 0 var(--e-2); }
 .btn-bpo-enviado { color: var(--ok); }

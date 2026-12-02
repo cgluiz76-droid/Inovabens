@@ -75,12 +75,16 @@ else
     }
     @if (r.Status == StatusReserva.CONFIRMADA)
     {
-        @* confirmação ao hóspede: mensagem pronta; o operador envia pelo WhatsApp (ou e-mail, sem WhatsApp) da empresa *@
-        <div class="aviso-vinculo">
-            <p>Reserva confirmada. Avise o hóspede:
-                @if (ConfirmacaoWhatsapp is { } cw) { <a class="btn-primary mini" href="@cw" target="_blank" rel="noopener">Avisar pelo WhatsApp</a> }
-                else if (ConfirmacaoEmail is { } ce) { <a class="btn-primary mini" href="@ce">Avisar por e-mail</a> }
-                else { <span class="texto-erro">sem WhatsApp nem e-mail do hóspede: preencha em Editar.</span> }</p>
+        @* confirmação ao hóspede: o sistema não envia pelo WhatsApp da Inova Bens (precisaria da API da Meta);
+           mostra o texto pronto para copiar e colar no WhatsApp da empresa (ou no e-mail, sem telefone) *@
+        <div class="aviso-vinculo confirmacao-hospede">
+            <p>Reserva confirmada. Avise o hóspede
+                @if (Formatos.TelefoneFormatado(r.HospedeTelefone) is { } tel) { <text>pelo WhatsApp da Inova Bens, no número <b>@tel</b>:</text> }
+                else if (r.HospedeEmail is { Length: > 0 } em) { <text>por e-mail, em <b>@em</b>:</text> }
+                else { <span class="texto-erro">— sem telefone nem e-mail do hóspede: preencha em Editar.</span> }</p>
+            <textarea class="input" rows="7" readonly aria-label="Mensagem de confirmação ao hóspede">@TextoConfirmacao</textarea>
+            @* data-copiar: o interface.js copia no próprio clique *@
+            <button type="button" class="btn-primary mini" data-copiar="@TextoConfirmacao" @onclick="() => Sucesso = SucessoCopia">Copiar mensagem</button>
         </div>
     }
 
@@ -92,7 +96,8 @@ else
             <div><dt>Horários</dt><dd>check-in @d.Config.Checkin · check-out @d.Config.Checkout</dd></div>
             <div><dt>Origem</dt><dd>@Texto.Rotulo(r.Origem)</dd></div>
             <div><dt>Hóspedes</dt><dd>@r.Hospedes</dd></div>
-            <div><dt>Contato</dt><dd>@(r.HospedeTelefone ?? "—") @if (WhatsappHospede is { } w2) { <a href="@w2" target="_blank" rel="noopener">WhatsApp</a> } @r.HospedeEmail</dd></div>
+            <div><dt>Contato</dt><dd>@(Formatos.TelefoneFormatado(r.HospedeTelefone) ?? r.HospedeTelefone ?? "—")
+                @if (r.HospedeEmail is { Length: > 0 } em2) { <br />@em2 }</dd></div>
             <div><dt>CPF/CNPJ</dt><dd>@(r.HospedeDocumento is { } doc ? Formatos.Documento(doc) : "—")</dd></div>
             <div><dt>Modalidade</dt><dd>@Texto.Rotulo(d.Config.Modalidade)</dd></div>
             @if (d.Faxineira is not null) { <div><dt>Limpeza</dt><dd>@d.Faxineira</dd></div> }
@@ -340,12 +345,7 @@ else
         }
     }
 
-    private string? ConfirmacaoWhatsapp => d?.Reserva.HospedeTelefone is { } t && Texto.LinkWhatsapp(t) is { } w
-        ? $"{w}?text={Uri.EscapeDataString(TextoConfirmacao)}" : null;
-
-    private string? ConfirmacaoEmail => d?.Reserva.HospedeEmail is { Length: > 0 } e
-        ? $"mailto:{e}?subject={Uri.EscapeDataString($"Reserva {d.Reserva.Codigo} confirmada · Inova Bens")}&body={Uri.EscapeDataString(TextoConfirmacao)}"
-        : null;
+    private const string SucessoCopia = "Mensagem copiada: cole no WhatsApp da Inova Bens (ou no e-mail) do hóspede.";
 
     protected override Task OnParametersSetAsync() => Carregar();
 
