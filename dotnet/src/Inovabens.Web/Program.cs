@@ -506,7 +506,7 @@ site.MapGet("temporada/{id:guid}", async (Guid id, DateOnly? entrada, DateOnly? 
         ? await t.CotarAsync(id, e, sa, null, c.RequestAborted) : null;
     c.Response.Headers.CacheControl = "private, no-store"; // dias livres mudam a cada reserva
     return new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<Inovabens.Web.Components.Site.TemporadaSite>(
-        new { T = pub, Entrada = entrada, Saida = saida, Cotacao = cot, Codigo = ok, Erro = erro });
+        new { T = pub, Detalhe = d, Entrada = entrada, Saida = saida, Cotacao = cot, Codigo = ok, Erro = erro });
 });
 site.MapPost("temporada/{id:guid}", async (Guid id, HttpContext c, TemporadaService t) =>
 {
@@ -536,9 +536,12 @@ site.MapGet("imovel/{id:guid}.md", (Guid id, HttpContext c, ImoveisService s, Em
 site.MapGet("imoveis.md", async (string? finalidade, HttpContext c, ImoveisService s, InovabensOpcoes op) =>
 {
     var locacao = string.Equals(finalidade, "locacao", StringComparison.OrdinalIgnoreCase);
-    var itens = await s.VitrinePublicaAsync(new FiltroVitrine(locacao ? FinalidadeImovel.LOCACAO : FinalidadeImovel.VENDA, Maximo: 200), c.RequestAborted);
+    var temporada = string.Equals(finalidade, "temporada", StringComparison.OrdinalIgnoreCase);
+    var itens = await s.VitrinePublicaAsync(new FiltroVitrine(temporada ? null : locacao ? FinalidadeImovel.LOCACAO : FinalidadeImovel.VENDA,
+        Maximo: 200, Temporada: temporada), c.RequestAborted);
     CacheSite(c);
-    return AnuncioSite.Markdown(c, AnuncioSite.ListaMarkdown(op, locacao ? "Imóveis para alugar" : "Imóveis à venda", itens));
+    return AnuncioSite.Markdown(c, AnuncioSite.ListaMarkdown(op,
+        temporada ? "Imóveis para temporada" : locacao ? "Imóveis para alugar" : "Imóveis à venda", itens));
 });
 site.MapGet("imoveis.json", async (HttpContext c, ImoveisService s, InovabensOpcoes op) =>
 {
@@ -561,18 +564,20 @@ site.MapGet("", async (HttpContext c, ImoveisService s) =>
 site.MapGet("imoveis", async (string? finalidade, string? tipo, string? cidade, string? ordem, HttpContext c, ImoveisService s) =>
 {
     var locacao = string.Equals(finalidade, "locacao", StringComparison.OrdinalIgnoreCase);
-    var fin = locacao ? FinalidadeImovel.LOCACAO : FinalidadeImovel.VENDA;
+    // temporada: mesma lista e filtros, só os disponíveis para temporada (de qualquer finalidade)
+    var temporada = string.Equals(finalidade, "temporada", StringComparison.OrdinalIgnoreCase);
+    FinalidadeImovel? fin = temporada ? null : locacao ? FinalidadeImovel.LOCACAO : FinalidadeImovel.VENDA;
     tipo = string.IsNullOrWhiteSpace(tipo) ? null : tipo.Trim();
     cidade = string.IsNullOrWhiteSpace(cidade) ? null : cidade.Trim();
-    var todos = await s.VitrinePublicaAsync(new FiltroVitrine(fin, Maximo: 200), c.RequestAborted);
-    var itens = tipo is null && cidade is null ? todos : await s.VitrinePublicaAsync(new FiltroVitrine(fin, tipo, cidade, 200), c.RequestAborted);
+    var todos = await s.VitrinePublicaAsync(new FiltroVitrine(fin, Maximo: 200, Temporada: temporada), c.RequestAborted);
+    var itens = tipo is null && cidade is null ? todos : await s.VitrinePublicaAsync(new FiltroVitrine(fin, tipo, cidade, 200, temporada), c.RequestAborted);
     CacheSite(c);
     c.Response.Headers.Vary = "Accept";
     if (AnuncioSite.QuerMarkdown(c.Request))
         return AnuncioSite.Markdown(c, AnuncioSite.ListaMarkdown(c.RequestServices.GetRequiredService<InovabensOpcoes>(),
-            locacao ? "Imóveis para alugar" : "Imóveis à venda", itens));
+            temporada ? "Imóveis para temporada" : locacao ? "Imóveis para alugar" : "Imóveis à venda", itens));
     return (IResult)new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<Inovabens.Web.Components.Site.ListaSite>(
-        new { Itens = itens, Todos = todos, Locacao = locacao, Tipo = tipo, Cidade = cidade, Ordem = ordem is "menor" or "maior" ? ordem : null });
+        new { Itens = itens, Todos = todos, Locacao = locacao, Temporada = temporada, Tipo = tipo, Cidade = cidade, Ordem = ordem is "menor" or "maior" ? ordem : null });
 });
 // fotos públicas do site ainda fora do R2: confere que a foto e o imóvel estão no site; a versão reduzida em memória
 // evita baixar o original do Drive a cada pedido. Só larguras conhecidas (padrão 1200), sempre WebP quando possível.

@@ -1,21 +1,22 @@
-@* Busca do site (rota /site/imoveis?finalidade=venda|locacao&tipo=&cidade=&ordem=): todos os imóveis divulgados daquela finalidade. *@
+@* Busca do site (rota /site/imoveis?finalidade=venda|locacao|temporada&tipo=&cidade=&ordem=): todos os imóveis divulgados daquela
+   finalidade. Temporada: os disponíveis para temporada; o cartão abre a página de reserva do imóvel. *@
 
-<SiteMoldura Titulo="@TituloPagina" Ativo="@(Locacao ? "locacao" : "venda")" Descricao="@Descricao" Canonico="@Canonico"
-             DadosEstruturados="@Trilha" Markdown="@($"site/imoveis.md?finalidade={(Locacao ? "locacao" : "venda")}")">
+<SiteMoldura Titulo="@TituloPagina" Ativo="@Fin" Descricao="@Descricao" Canonico="@Canonico"
+             DadosEstruturados="@Trilha" Markdown="@($"site/imoveis.md?finalidade={Fin}")">
     <main class="miolo">
         <nav class="trilha" aria-label="Você está em">
-            <a href="site">Início</a><span>›</span><span aria-current="page">@(Locacao ? "Alugar" : "Comprar")</span>
+            <a href="site">Início</a><span>›</span><span aria-current="page">@Menu</span>
         </nav>
         <div class="secao-cab" style="margin-top:14px">
             <div>
                 <h1>@Titulo</h1>
                 <span class="mudo">@Contagem</span>
             </div>
-            <a href="site/imoveis?finalidade=@(Locacao ? "venda" : "locacao")">@(Locacao ? "Ver imóveis à venda →" : "Ver imóveis para alugar →")</a>
+            <a href="site/imoveis?finalidade=@(Locacao || Temporada ? "venda" : "locacao")">@(Locacao || Temporada ? "Ver imóveis à venda →" : "Ver imóveis para alugar →")</a>
         </div>
 
         <form class="busca busca-linha" action="site/imoveis" method="get" role="search">
-            <input type="hidden" name="finalidade" value="@(Locacao ? "locacao" : "venda")" />
+            <input type="hidden" name="finalidade" value="@Fin" />
             <label><span>Tipo</span>
                 <select name="tipo" onchange="this.form.submit()"><option value="">Todos</option>
                     @foreach (var t in Tipos) { <option value="@t" selected="@string.Equals(t, Tipo, StringComparison.OrdinalIgnoreCase)">@Texto.Rotulo(t)</option> }
@@ -36,7 +37,7 @@
             <noscript><button class="btn btn-ouro" type="submit">Filtrar</button></noscript>
             @if (Tipo is not null || Cidade is not null)
             {
-                <a class="limpar" href="site/imoveis?finalidade=@(Locacao ? "locacao" : "venda")">Limpar filtros</a>
+                <a class="limpar" href="site/imoveis?finalidade=@Fin">Limpar filtros</a>
             }
         </form>
 
@@ -46,7 +47,7 @@
         }
         else
         {
-            <div class="cartoes">@foreach (var (i, k) in Ordenados.Select((i, k) => (i, k))) { <CartaoImovel Item="i" Aluguel="Locacao" Prioridade="k < 2" TituloH2 /> }</div>
+            <div class="cartoes">@foreach (var (i, k) in Ordenados.Select((i, k) => (i, k))) { <CartaoImovel Item="i" Aluguel="Locacao" Temporada="Temporada" Prioridade="k < 2" TituloH2 /> }</div>
         }
     </main>
 </SiteMoldura>
@@ -57,21 +58,24 @@
     /// <summary>Todos os da finalidade, sem os filtros (para montar as opções de tipo e cidade).</summary>
     [Parameter, EditorRequired] public IReadOnlyList<VitrineItem> Todos { get; set; } = [];
     [Parameter] public bool Locacao { get; set; }
+    [Parameter] public bool Temporada { get; set; }
     [Parameter] public string? Tipo { get; set; }
     [Parameter] public string? Cidade { get; set; }
     [Parameter] public string? Ordem { get; set; }
 
-    private string Titulo => Locacao ? "Imóveis para alugar" : "Imóveis à venda";
+    private string Fin => Temporada ? "temporada" : Locacao ? "locacao" : "venda";
+    private string Menu => Temporada ? "Temporada" : Locacao ? "Alugar" : "Comprar";
+    private string Titulo => Temporada ? "Imóveis para temporada" : Locacao ? "Imóveis para alugar" : "Imóveis à venda";
     /// <summary>Título com o filtro (ex.: "Terrenos à venda em Cedral"): páginas filtradas têm assunto próprio.</summary>
     private string TituloPagina => Titulo + (Tipo is null ? "" : $" · {Texto.Rotulo(Tipo)}") + (Cidade is null ? "" : $" em {Cidade}");
     /// <summary>Canônica sem "ordem" (só reordena a mesma lista); tipo e cidade mudam o conteúdo e ficam.</summary>
-    private string Canonico => $"site/imoveis?finalidade={(Locacao ? "locacao" : "venda")}"
+    private string Canonico => $"site/imoveis?finalidade={Fin}"
         + (Tipo is null ? "" : "&tipo=" + Uri.EscapeDataString(Tipo)) + (Cidade is null ? "" : "&cidade=" + Uri.EscapeDataString(Cidade));
     private string Descricao => DadosSite.Resumo(
-        $"{Contagem}: {(Tipo is null ? "imóveis" : Texto.Rotulo(Tipo).ToLowerInvariant())} {(Locacao ? "para alugar" : "à venda")} "
+        $"{Contagem}: {(Tipo is null ? "imóveis" : Texto.Rotulo(Tipo).ToLowerInvariant())} {(Temporada ? "para temporada" : Locacao ? "para alugar" : "à venda")} "
         + $"{(Cidade is null ? "em São José do Rio Preto e região" : "em " + Cidade)} com a Inovabens (CRECI 50457-J). Veja fotos, valores e fale pelo WhatsApp.");
     private IReadOnlyList<string> Trilha =>
-        [DadosSite.Trilha(Op, ("Início", "site"), (Locacao ? "Alugar" : "Comprar", Canonico)), AnuncioSite.ListaJsonLd(Op, TituloPagina, Itens)];
+        [DadosSite.Trilha(Op, ("Início", "site"), (Menu, Canonico)), AnuncioSite.ListaJsonLd(Op, TituloPagina, Itens)];
     private string Contagem => Itens.Count == 1 ? "1 imóvel encontrado" : $"{Itens.Count} imóveis encontrados";
     private IEnumerable<string> Tipos => Todos.Select(i => i.Tipo).Distinct(StringComparer.OrdinalIgnoreCase).Order();
     private IEnumerable<string> Cidades => Todos.Select(i => i.Cidade).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Order();
@@ -84,5 +88,5 @@
         _ => [.. Itens],
     };
 
-    private decimal? Valor(VitrineItem i) => Locacao ? i.PrecoLocacao : i.PrecoVenda;
+    private decimal? Valor(VitrineItem i) => Temporada ? i.Diaria : Locacao ? i.PrecoLocacao : i.PrecoVenda;
 }

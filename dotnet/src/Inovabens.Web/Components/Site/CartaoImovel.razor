@@ -1,7 +1,7 @@
 @* Cartão de imóvel da vitrine do site (início e busca). Clicar abre a ficha do imóvel no site. *@
 @using System.Globalization
 
-<a class="cartao" href="site/imovel/@Item.Id">
+<a class="cartao" href="@(Temporada ? $"site/temporada/{Item.Id}" : $"site/imovel/{Item.Id}")">
     <div class="cartao-foto">
         @if (Item.Capa is not null)
         {
@@ -11,7 +11,7 @@
         {
             <img src="img/sem-foto.svg" alt="Sem foto" width="400" height="300" loading="lazy" />
         }
-        <span class="cartao-etiqueta">@(Locacao ? "Aluguel" : Item.Locado ? "Venda · locado" : "Venda")</span>
+        <span class="cartao-etiqueta">@(Temporada ? "Temporada" : Locacao ? "Aluguel" : Item.Locado ? "Venda · locado" : "Venda")</span>
     </div>
     <div class="cartao-corpo">
         <span class="rotulo">@Texto.Rotulo(Item.Tipo) · @Item.Codigo</span>
@@ -35,11 +35,15 @@
     [Parameter] public bool Prioridade { get; set; }
     /// <summary>Na busca o cartão fica logo abaixo do h1 da página: título h2 (hierarquia sem pular nível).</summary>
     [Parameter] public bool TituloH2 { get; set; }
+    /// <summary>Lista da temporada: abre a página de reserva e mostra a diária.</summary>
+    [Parameter] public bool Temporada { get; set; }
 
     private static readonly CultureInfo Br = Texto.PtBr;
     private bool Locacao => Item.Finalidade == FinalidadeImovel.LOCACAO || (Aluguel && Item.PrecoLocacao is not null);
     private string Onde => string.Join(", ", new[] { Item.Bairro, Item.Cidade }.Where(x => !string.IsNullOrWhiteSpace(x)));
-    private string Preco => Locacao
+    private string Preco => Temporada
+        ? Item.Diaria is { } di ? "Diária a partir de " + di.ToString("C0", Br) : "Consulte"
+        : Locacao
         ? Item.PrecoLocacao is { } l ? l.ToString("C0", Br) + "/mês" : "Consulte"
         : Item.PrecoVenda is { } p ? (Item.APartirDe ? "A partir de " : "") + p.ToString("C0", Br) : "Consulte";
     private static string Area(decimal m2) => m2 >= 10_000 ? $"{(m2 / 10_000).ToString("0.##", Br)} ha" : $"{m2.ToString("N0", Br)} m²";

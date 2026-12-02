@@ -162,7 +162,7 @@ else
             @foreach (var i in NoCalendario) { <option value="@i.ImovelId">@i.Codigo · @i.Titulo</option> }
         </select>
         <button class="btn-ghost" @onclick="() => Mudar(-1)" aria-label="Mês anterior">‹</button>
-        <strong class="mes">@mes.ToString("MMMM yyyy", Texto.PtBr)</strong>
+        <strong class="mes">@mes.ToString("MMMM", Texto.PtBr) – @mes.AddMonths(1).ToString("MMMM yyyy", Texto.PtBr)</strong>
         <button class="btn-ghost" @onclick="() => Mudar(1)" aria-label="Próximo mês">›</button>
         <button class="btn-ghost" @onclick="MesAtual">Hoje</button>
     </div>
@@ -170,14 +170,26 @@ else
         @if (NoCalendario.Count == 0) { <p class="vazio">Nenhum imóvel em temporada. Use "Colocar imóvel em temporada".</p> }
         else
         {
-            var dias = Enumerable.Range(0, DateTime.DaysInMonth(mes.Year, mes.Month)).Select(n => mes.AddDays(n)).ToList();
-            var vazios = (int)mes.DayOfWeek; // semana começa no domingo
+            @if (selEntrada is { } se && PodeEditar)
+            {
+                <p class="aviso-vinculo" role="status">
+                    <b>Entrada em @Texto.Data(se).</b> Agora clique no dia da saída@(MinimoSel is { } mn ? $" (mínimo de {mn} noite(s): a partir de {Texto.Data(se.AddDays(mn))})" : "").
+                    <button class="btn-ghost" @onclick="() => { selEntrada = null; avisoSel = null; }">Limpar</button>
+                </p>
+            }
+            @if (avisoSel is not null) { <p class="texto-erro" role="alert">@avisoSel</p> }
+            @* dois meses lado a lado: a estadia que vira o mês aparece inteira *@
             <div class="calendarios-temporada">
                 @foreach (var i in NoCalendario.Where(x => x.ImovelId == ImovelDoCalendario))
                 {
+                    @for (var m = 0; m < 2; m++)
+                    {
+                    var mesM = mes.AddMonths(m);
+                    var dias = Enumerable.Range(0, DateTime.DaysInMonth(mesM.Year, mesM.Month)).Select(n => mesM.AddDays(n)).ToList();
+                    var vazios = (int)mesM.DayOfWeek; // semana começa no domingo
                     <div class="mes-temporada">
-                        <h3><a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a> <span class="pequeno mudo">@i.Titulo</span></h3>
-                        <div class="grade-mes" role="grid" aria-label="@($"{i.Codigo} · {mes.ToString("MMMM yyyy", Texto.PtBr)}")">
+                        <h3>@if (m == 0) { <a href="@($"imoveis/{i.ImovelId}")">@i.Codigo</a> } <span class="pequeno mudo">@mesM.ToString("MMMM yyyy", Texto.PtBr)</span></h3>
+                        <div class="grade-mes" role="grid" aria-label="@($"{i.Codigo} · {mesM.ToString("MMMM yyyy", Texto.PtBr)}")">
                             @foreach (var sem in new[] { "D", "S", "T", "Q", "Q", "S", "S" }) { <span class="dia-semana">@sem</span> }
                             @for (var v = 0; v < vazios; v++) { <span></span> }
                             @foreach (var dia in dias)
@@ -185,11 +197,12 @@ else
                                 var r = reservas.FirstOrDefault(x => x.ImovelId == i.ImovelId && x.Entrada <= dia && x.Saida >= dia); // dia da saída também reservado
                                 if (r is null)
                                 {
-                                    <span class="dia livre @(dia == hoje ? "hoje" : "")">
+                                    <span class="dia livre @(dia == hoje ? "hoje" : "") @(selEntrada == dia && selImovel == i.ImovelId ? "escolhido" : "")">
                                         @if (PodeEditar && dia >= hoje)
                                         {
                                             var (im, d0) = (i.ImovelId, dia);
-                                            <button class="dia-livre" title="Nova reserva a partir de @Texto.Data(dia)" @onclick="() => NovaReserva(im, d0)">@dia.Day</button>
+                                            <button class="dia-livre" title="@(selEntrada is { } s0 && dia > s0 ? $"Saída em {Texto.Data(dia)}" : $"Entrada em {Texto.Data(dia)}")"
+                                                    disabled="@Ocupado" @onclick="() => ClicarDia(im, d0)">@dia.Day</button>
                                         }
                                         else { @dia.Day }
                                     </span>
@@ -202,12 +215,13 @@ else
                             }
                         </div>
                     </div>
+                    }
                 }
             </div>
             <p class="pequeno mudo legenda-temporada">
                 <span class="badge reserva-PEDIDO">pedido</span> <span class="badge reserva-CONFIRMADA">confirmada</span>
                 <span class="badge reserva-EM_CURSO">hospedado</span> <span class="badge reserva-FINALIZADA">saiu</span>
-                <span class="badge reserva-FECHADA">acertada</span> · cada célula é uma noite; clique num dia livre para reservar.</p>
+                <span class="badge reserva-FECHADA">acertada</span> · clique no dia da entrada e depois no da saída para reservar; o dia da saída fica reservado (sem diária).</p>
         }
     </section>
 }
@@ -347,7 +361,7 @@ else
         // calendário: o mês inteiro; reservas: atuais/futuras (ou todas); KPIs vêm da mesma lista
         reservas = Aba switch
         {
-            "calendario" => await Servico.ReservasAsync(Usuario, null, mes, mes.AddMonths(1).AddDays(-1)),
+            "calendario" => await Servico.ReservasAsync(Usuario, null, mes, mes.AddMonths(2).AddDays(-1)),
             "reservas" => await Servico.ReservasAsync(Usuario, Guid.TryParse(filtroImovel, out var g) ? g : null,
                 periodo == "futuras" ? hoje : null, null, incluirCanceladas),
             _ => await Servico.ReservasAsync(Usuario, null, hoje),
@@ -456,11 +470,42 @@ else
 
     /* ---------- reservas ---------- */
 
-    private void NovaReserva(Guid? imovelId, DateOnly? entrada)
+    private void NovaReserva(Guid? imovelId, DateOnly? entrada, DateOnly? saida = null)
     {
         Erro = null;
         var im = imovelId ?? (imoveis.Count == 1 ? imoveis[0].ImovelId : null);
-        nova = new ReservaForm { ImovelId = im, Entrada = entrada, Saida = entrada?.AddDays(2) };
+        nova = new ReservaForm { ImovelId = im, Entrada = entrada, Saida = saida ?? entrada?.AddDays(2) };
+    }
+
+    // calendário: 1º clique = entrada, 2º = saída; só abre a reserva se o período fecha (mínimo de noites e datas livres)
+    private DateOnly? selEntrada;
+    private Guid? selImovel;
+    private string? avisoSel;
+    private short? minimoSel;
+    private short? MinimoSel => selImovel == ImovelDoCalendario ? minimoSel : null;
+
+    private async Task ClicarDia(Guid imovel, DateOnly dia)
+    {
+        avisoSel = null;
+        if (selEntrada is not { } e || selImovel != imovel || dia <= e)
+        {
+            selEntrada = dia;
+            selImovel = imovel;
+            await Executar(async () => minimoSel = (await Servico.ConfigAsync(Usuario, imovel)).MinimoNoites);
+            return;
+        }
+        await Executar(async () =>
+        {
+            var cot = await Servico.CotarAsync(imovel, e, dia);
+            if (!cot.Disponivel)
+            {
+                // continua com a entrada escolhida: o usuário só troca a saída
+                avisoSel = $"{Texto.Data(e)} a {Texto.Data(dia)} ({cot.Noites} noite(s)): {cot.Motivo} Escolha outra saída.";
+                return;
+            }
+            selEntrada = null;
+            NovaReserva(imovel, e, dia);
+        });
     }
 
     private void ReservaCriada(Guid id)

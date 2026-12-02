@@ -9,7 +9,7 @@
                 <h1>Encontre o imóvel certo em São José do Rio Preto e região</h1>
                 <form class="busca" action="site/imoveis" method="get" role="search">
                     <label><span>Quero</span>
-                        <select name="finalidade"><option value="venda">Comprar</option><option value="locacao">Alugar</option></select>
+                        <select name="finalidade"><option value="venda">Comprar</option><option value="locacao">Alugar</option><option value="temporada">Temporada</option></select>
                     </label>
                     <label><span>Tipo</span>
                         <select name="tipo"><option value="">Todos</option>@foreach (var t in Tipos) { <option value="@t">@Texto.Rotulo(t)</option> }</select>

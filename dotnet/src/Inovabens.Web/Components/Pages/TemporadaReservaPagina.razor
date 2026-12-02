@@ -73,6 +73,16 @@ else
                 @if (WhatsappHospede is { } w) { <a class="btn-ghost mini" href="@w" target="_blank" rel="noopener">WhatsApp do hóspede</a> }</p>
         </div>
     }
+    @if (r.Status == StatusReserva.CONFIRMADA)
+    {
+        @* confirmação ao hóspede: mensagem pronta; o operador envia pelo WhatsApp (ou e-mail, sem WhatsApp) da empresa *@
+        <div class="aviso-vinculo">
+            <p>Reserva confirmada. Avise o hóspede:
+                @if (ConfirmacaoWhatsapp is { } cw) { <a class="btn-primary mini" href="@cw" target="_blank" rel="noopener">Avisar pelo WhatsApp</a> }
+                else if (ConfirmacaoEmail is { } ce) { <a class="btn-primary mini" href="@ce">Avisar por e-mail</a> }
+                else { <span class="texto-erro">sem WhatsApp nem e-mail do hóspede: preencha em Editar.</span> }</p>
+        </div>
+    }
 
     <section class="card">
         <div class="titulo-secao"><h2>@d.ImovelCodigo · @d.ImovelTitulo</h2><a class="btn-ghost mini" href="@($"imoveis/{r.ImovelId}")">Ver imóvel</a></div>
@@ -312,6 +322,29 @@ else
 
     private string? WhatsappHospede => d?.Reserva.HospedeTelefone is { } t && Texto.LinkWhatsapp(t) is { } w
         ? $"{w}?text={Uri.EscapeDataString($"Olá, {d.Reserva.HospedeNome.Split(' ')[0]}! Aqui é da Inova Bens, sobre a sua reserva {d.Reserva.Codigo} de {Texto.Data(d.Reserva.Entrada)} a {Texto.Data(d.Reserva.Saida)}.")}"
+        : null;
+
+    /// <summary>Texto da confirmação: datas, horários, noites e total.</summary>
+    private string TextoConfirmacao
+    {
+        get
+        {
+            var r = d!.Reserva;
+            var noites = r.Saida.DayNumber - r.Entrada.DayNumber;
+            return $"Olá, {r.HospedeNome.Split(' ')[0]}! Sua reserva {r.Codigo} com a Inova Bens está confirmada.\n"
+                + $"Imóvel: {d.ImovelTitulo}\n"
+                + $"Entrada: {Texto.Data(r.Entrada)} (check-in a partir das {d.Config.Checkin})\n"
+                + $"Saída: {Texto.Data(r.Saida)} (check-out até {d.Config.Checkout})\n"
+                + $"{noites} noite(s) · {r.Hospedes} hóspede(s) · total {Texto.Moeda(d.AReceber)}\n"
+                + "Em seguida enviamos o contrato de temporada e os dados para pagamento. Qualquer dúvida, é só responder.";
+        }
+    }
+
+    private string? ConfirmacaoWhatsapp => d?.Reserva.HospedeTelefone is { } t && Texto.LinkWhatsapp(t) is { } w
+        ? $"{w}?text={Uri.EscapeDataString(TextoConfirmacao)}" : null;
+
+    private string? ConfirmacaoEmail => d?.Reserva.HospedeEmail is { Length: > 0 } e
+        ? $"mailto:{e}?subject={Uri.EscapeDataString($"Reserva {d.Reserva.Codigo} confirmada · Inova Bens")}&body={Uri.EscapeDataString(TextoConfirmacao)}"
         : null;
 
     protected override Task OnParametersSetAsync() => Carregar();

@@ -178,6 +178,8 @@ public sealed class ImoveisService(
             q = q.Where(i => i.Finalidade == fi || i.Finalidade == FinalidadeImovel.AMBOS);
         // locado (contrato ativo) e à venda: continua na vitrine de venda, nunca na de aluguel
         if (f.Finalidade == FinalidadeImovel.LOCACAO) q = q.Where(i => !db.ContratosLocacao.Any(c => c.ImovelId == i.Id && c.Status == StatusContratoLocacao.ATIVO));
+        // temporada: só os disponíveis para temporada (qualquer finalidade; o à venda também pode estar)
+        if (f.Temporada) q = q.Where(i => db.TemporadaImoveis.Any(t => t.ImovelId == i.Id && t.Ativo));
         if (Texto.Limpo(f.Tipo) is { } tipo) q = q.Where(i => EF.Functions.Like(FuncoesBusca.Normalizar(i.Tipo), Texto.LikeIgual(tipo), @"\"));
         if (Texto.Limpo(f.Cidade) is { } cidade) q = q.Where(i => EF.Functions.Like(FuncoesBusca.Normalizar(i.Cidade!), Texto.LikeIgual(cidade), @"\"));
         var imoveis = await q.OrderByDescending(i => i.AtualizadoEm).Take(Math.Clamp(f.Maximo, 1, 200)).ToListAsync();
@@ -191,12 +193,15 @@ public sealed class ImoveisService(
         var aPartir = await QuadroEmpreendimento.APartirDeAsync(db, ids);
         var locados = (await db.ContratosLocacao.Where(c => ids.Contains(c.ImovelId) && c.Status == StatusContratoLocacao.ATIVO)
             .Select(c => c.ImovelId).ToListAsync()).ToHashSet();
+        var diarias = f.Temporada
+            ? await db.TemporadaImoveis.Where(t => ids.Contains(t.ImovelId)).ToDictionaryAsync(t => t.ImovelId, t => t.Diaria)
+            : [];
 
         return [.. imoveis.Select(i => new VitrineItem(i.Id, i.Referencia ?? i.Codigo, i.Titulo, i.Subtipo ?? i.Tipo,
             locados.Contains(i.Id) ? FinalidadeImovel.VENDA : i.Finalidade,
             i.Cidade, i.Bairro, i.Uf, aPartir.TryGetValue(i.Id, out var min) ? min : i.PrecoVenda, locados.Contains(i.Id) ? null : i.PrecoLocacao,
             i.Quartos, i.Suites, i.Vagas, i.AreaConstruidaM2 ?? i.AreaTerrenoM2 ?? i.AreaTotalM2 ?? i.AreaUtilM2, capas.GetValueOrDefault(i.Id),
-            aPartir.ContainsKey(i.Id), locados.Contains(i.Id)))];
+            aPartir.ContainsKey(i.Id), locados.Contains(i.Id), diarias.TryGetValue(i.Id, out var di) ? di : null))];
     }
 
     /// <summary>

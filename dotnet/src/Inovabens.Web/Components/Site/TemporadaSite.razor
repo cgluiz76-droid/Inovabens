@@ -3,14 +3,25 @@
    "Pedir reserva" envia (POST) e volta com o código.
    O pedido não bloqueia as datas: a equipe confirma e combina o pagamento. *@
 
-<SiteMoldura Avulsa Titulo="@($"Temporada · {T.Titulo} · Inova Bens")" Descricao="@($"Aluguel por temporada em {T.Cidade}: diária a partir de {Texto.Moeda(T.Diaria)}.")"
+<SiteMoldura Ativo="temporada" Titulo="@($"Temporada · {T.Titulo}")" Imagem="@Capa?.Src" Descricao="@($"Aluguel por temporada em {T.Cidade}: diária a partir de {Texto.Moeda(T.Diaria)}.")"
              Canonico="@($"site/temporada/{T.ImovelId}")" DadosEstruturados="@([AnuncioSite.TemporadaJsonLd(Op, T)])" MensagemWhatsapp="@($"Olá! Vi no site o imóvel {T.Codigo} para temporada e gostaria de reservar.")">
     <main class="miolo" style="padding-block: 28px; max-width: 860px">
+        <nav class="trilha" aria-label="Você está em">
+            <a href="site">Início</a><span>›</span><a href="site/imoveis?finalidade=temporada">Temporada</a><span>›</span><span aria-current="page">@T.Codigo</span>
+        </nav>
+        @* foto de capa antes das datas; as demais fotos ficam na ficha do imóvel *@
+        @if (Capa is { } capa)
+        {
+            <a class="temporada-capa" href="@($"site/imovel/{T.ImovelId}")" title="Ver todas as fotos">
+                <img src="@capa.Src" srcset="@capa.Srcset" sizes="(max-width: 860px) 100vw, 860px" alt="@(capa.Legenda ?? T.Titulo)"
+                     width="860" height="480" fetchpriority="high" decoding="sync" />
+            </a>
+        }
         <section class="bloco">
             <span class="rotulo">Aluguel por temporada · @T.Codigo</span>
             <h1 style="font-size: 1.5rem">@T.Titulo</h1>
             @if (T.Cidade is not null) { <p class="mudo">@T.Cidade</p> }
-            <p><a href="@($"site/imovel/{T.ImovelId}")">Ver fotos e detalhes do imóvel</a></p>
+            <p><a href="@($"site/imovel/{T.ImovelId}")">Ver todas as fotos e detalhes do imóvel</a></p>
             <ul class="temporada-precos">
                 <li><b>@Texto.Moeda(T.Diaria)</b> a diária@(T.DiariaFimSemana is { } fs && fs != T.Diaria ? $" · {Texto.Moeda(fs)} sexta e sábado" : "")</li>
                 <li>Mínimo de @T.MinimoNoites noite(s) · até @T.HospedesMax hóspede(s)</li>
@@ -33,10 +44,14 @@
         <section class="bloco" id="disponibilidade">
             <h2>Disponibilidade</h2>
             <p class="mudo"><span class="temporada-leg livre"></span> livre <span class="temporada-leg ocupado"></span> ocupado
-                · clique no dia da entrada e depois no da saída. O dia da saída fica reservado, mas não é cobrado.</p>
-            @if (Entrada is { } ent && Saida is null)
+                · clique no dia da entrada e depois no da saída (mínimo de @T.MinimoNoites noite(s)). O dia da saída fica reservado, mas não é cobrado.</p>
+            @if (Entrada is { } ent && SaidaOk is null)
             {
-                <p role="status"><b>Entrada em @Texto.Data(ent).</b> Agora clique no dia da saída.</p>
+                @if (Saida is { } sInv && Cotacao is { Disponivel: false } ci)
+                {
+                    <p role="alert" class="texto-indisponivel">Saída em @Texto.Data(sInv) não dá: @ci.Motivo Escolha outra saída.</p>
+                }
+                <p role="status"><b>Entrada em @Texto.Data(ent).</b> Agora clique no dia da saída (a partir de @Texto.Data(ent.AddDays(T.MinimoNoites))).</p>
             }
             <div class="temporada-meses">
                 @for (var m = 0; m < 3; m++)
@@ -52,8 +67,8 @@
                             {
                                 var passado = dia <= hoje;
                                 var ocupado = T.Ocupados.Contains(dia);
-                                var saida = Saida is { } sa && dia == sa;
-                                var noPedido = Entrada is { } e && (dia == e || Saida is { } s2 && dia > e && dia <= s2);
+                                var saida = SaidaOk is { } sa && dia == sa;
+                                var noPedido = Entrada is { } e && (dia == e || SaidaOk is { } s2 && dia > e && dia <= s2);
                                 var titulo = $"{Texto.Data(dia)} · {(passado ? "indisponível" : ocupado ? "ocupado" : saida ? "saída (não cobrada)" : noPedido ? "na estadia" : "livre")}";
                                 <span role="listitem" class="@(passado ? "passado" : ocupado ? "ocupado" : "livre") @(noPedido ? "escolhido" : "") @(saida ? "saida" : "")"
                                       title="@titulo">
@@ -67,14 +82,18 @@
             </div>
         </section>
 
-        <section class="bloco">
+        <section class="bloco" id="estadia">
             <h2>Calcular estadia</h2>
             <form class="lp-form temporada-calc" method="get" action="@($"site/temporada/{T.ImovelId}")">
                 <label>Entrada <input type="date" name="entrada" required value="@Entrada?.ToString("yyyy-MM-dd")" min="@hoje.AddDays(1).ToString("yyyy-MM-dd")" /></label>
                 <label>Saída <input type="date" name="saida" required value="@Saida?.ToString("yyyy-MM-dd")" min="@hoje.AddDays(2).ToString("yyyy-MM-dd")" /></label>
                 <button type="submit" class="btn btn-linha">Calcular</button>
             </form>
-            @if (Cotacao is { } c)
+            @if (Cotacao is { Disponivel: false } inv)
+            {
+                <p class="texto-indisponivel">@inv.Motivo</p>
+            }
+            else if (Cotacao is { } c)
             {
                 <p>Entrada <b>@Texto.Data(Entrada!.Value)</b> (check-in a partir das @T.Checkin) · saída <b>@Texto.Data(Saida!.Value)</b>
                     (check-out até @T.Checkout) · @c.Noites noite(s). O dia da saída fica reservado, mas não é cobrado.</p>
@@ -90,12 +109,19 @@
                         <tr class="total"><td>Total</td><td>@Texto.Moeda(c.Total)</td></tr>
                     </tbody>
                 </table>
-                <p class="@(c.Disponivel ? "" : "texto-indisponivel")">@(c.Disponivel ? "Datas livres." : c.Motivo)</p>
+                <p>Datas livres. Preencha o pedido abaixo.</p>
             }
         </section>
 
         <section class="bloco">
             <h2>Pedir reserva</h2>
+            @* só com período válido (datas livres e mínimo de noites); o servidor confere de novo *@
+            @if (SaidaOk is null)
+            {
+                <p class="mudo">Escolha a entrada e a saída no calendário acima (mínimo de @T.MinimoNoites noite(s)) para pedir a reserva.</p>
+            }
+            else
+            {
             <form class="lp-form" method="post" action="@($"site/temporada/{T.ImovelId}")">
                 <label>Entrada * <input type="date" name="entrada" required value="@Entrada?.ToString("yyyy-MM-dd")" min="@hoje.AddDays(1).ToString("yyyy-MM-dd")" /></label>
                 <label>Saída * <input type="date" name="saida" required value="@Saida?.ToString("yyyy-MM-dd")" min="@hoje.AddDays(2).ToString("yyyy-MM-dd")" /></label>
@@ -109,6 +135,7 @@
                 <button type="submit" class="btn btn-ouro">Pedir reserva</button>
                 <small class="mudo">O pedido não garante as datas: confirmamos a disponibilidade e enviamos o contrato de temporada e o Pix ou boleto.</small>
             </form>
+            }
         </section>
     </main>
 </SiteMoldura>
@@ -117,6 +144,8 @@
 
 @code {
     [Parameter, EditorRequired] public TemporadaPublica T { get; set; } = default!;
+    /// <summary>Fotos públicas do imóvel: a página mostra só a capa.</summary>
+    [Parameter] public ImovelDetalhe? Detalhe { get; set; }
     [Parameter] public DateOnly? Entrada { get; set; }
     [Parameter] public DateOnly? Saida { get; set; }
     [Parameter] public Cotacao? Cotacao { get; set; }
@@ -125,6 +154,19 @@
 
     private readonly DateOnly hoje = DatasBR.Hoje();
 
+    private sealed record FotoCapa(string Src, string Srcset, string? Legenda);
+
+    /// <summary>Capa entre as fotos públicas (a marcada como capa; senão a primeira da ordem).</summary>
+    private FotoCapa? Capa => Detalhe?.Midias.Where(m => m.Midia.Publica && m.Midia.Tipo == TipoMidia.FOTO && m.Url is not null)
+        .OrderByDescending(m => m.Midia.Capa).ThenBy(m => m.Midia.Ordem)
+        .Select(m => new FotoCapa(m.Tela ?? m.Url!,
+            string.Join(", ", new[] { (m.Miniatura, 400), (m.Media, 800), (m.Tela ?? m.Url, 1200) }.Where(x => x.Item1 is not null).Select(x => $"{x.Item1} {x.Item2}w").Distinct()),
+            m.Midia.Legenda))
+        .FirstOrDefault();
+
+    /// <summary>Saída aceita: só quando a cotação fecha (mínimo de noites e datas livres); senão volta a pedir a saída.</summary>
+    private DateOnly? SaidaOk => Cotacao is { Disponivel: true } ? Saida : null;
+
     /// <summary>
     /// Link do dia: com a entrada escolhida e sem saída, um dia depois dela (antes do próximo ocupado) vira a saída;
     /// qualquer outro clique recomeça com o dia como entrada.
@@ -132,10 +174,12 @@
     private string Link(DateOnly dia)
     {
         var url = $"site/temporada/{T.ImovelId}?entrada={dia:yyyy-MM-dd}#disponibilidade";
-        if (Entrada is not { } e || Saida is not null || dia <= e) return url;
+        if (Entrada is not { } e || SaidaOk is not null || dia <= e) return url;
         // a saída também fica reservada: precisa estar livre, como todas as noites até ela
         for (var d = e; d <= dia; d = d.AddDays(1))
             if (T.Ocupados.Contains(d)) return url;
-        return $"site/temporada/{T.ImovelId}?entrada={e:yyyy-MM-dd}&saida={dia:yyyy-MM-dd}#disponibilidade";
+        // período válido desce para a conta e o pedido; curto demais volta ao calendário com o aviso
+        var ancora = dia.DayNumber - e.DayNumber >= T.MinimoNoites ? "estadia" : "disponibilidade";
+        return $"site/temporada/{T.ImovelId}?entrada={e:yyyy-MM-dd}&saida={dia:yyyy-MM-dd}#{ancora}";
     }
 }

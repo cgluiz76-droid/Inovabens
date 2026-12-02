@@ -101,6 +101,7 @@
             <nav class="nav" aria-label="Principal">
                 <a href="site/imoveis?finalidade=venda" aria-current="@(Ativo == "venda" ? "page" : null)">Comprar</a>
                 <a href="site/imoveis?finalidade=locacao" aria-current="@(Ativo == "locacao" ? "page" : null)">Alugar</a>
+                <a href="site/imoveis?finalidade=temporada" aria-current="@(Ativo == "temporada" ? "page" : null)">Temporada</a>
                 <a href="site#anunciar">Anunciar</a>
                 <a href="site#sobre">Sobre</a>
             </nav>
@@ -130,6 +131,7 @@
                 <b>Imóveis</b>
                 <a href="@(Avulsa ? SiteAtual + "/imovel/?finalidade=venda" : "site/imoveis?finalidade=venda")">Imóveis à venda</a>
                 <a href="@(Avulsa ? SiteAtual + "/imovel/?finalidade=locacao" : "site/imoveis?finalidade=locacao")">Imóveis para alugar</a>
+                @if (!Avulsa) { <a href="site/imoveis?finalidade=temporada">Aluguel por temporada</a> }
                 @if (!Avulsa) { <a href="site#anunciar">Anunciar meu imóvel</a> }
             </nav>
             <div class="rodape-col">

@@ -1366,6 +1366,7 @@ fieldset.recebimentos { margin-top: var(--e-4); }
 .grade-mes .dia { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; border-radius: 50%; font-size: .9rem; font-weight: 600; color: inherit; text-decoration: none; border: 1px solid transparent; }
 .grade-mes .dia.hoje { box-shadow: inset 0 0 0 2px var(--ouro); }
 .grade-mes .dia.ocupado { font-weight: 700; }
+.grade-mes .dia.escolhido { box-shadow: inset 0 0 0 2px var(--acento); background: var(--acento-suave); } /* entrada escolhida, falta a saída */
 .dia-livre { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 50%; }
 .dia-livre:hover, .dia-livre:focus-visible { background: var(--acento-suave); }
 .legenda-temporada .badge { margin-right: var(--e-1); }
