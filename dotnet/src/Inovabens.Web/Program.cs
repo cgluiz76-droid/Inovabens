@@ -44,6 +44,7 @@ builder.Services.AddHostedService<LimiteGratuitoR2Job>();
 builder.Services.AddSingleton<RenovacaoSessao>();
 
 builder.Services.AddSingleton<FotosReduzidas>();
+builder.Services.AddSingleton<ContagemUnica>();
 builder.Services.AddSingleton<AtivosSite>(); // CSS do site público com impressão digital (cache longo)
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
@@ -403,7 +404,7 @@ app.MapGet("/locacao/{id:guid}/preferencia.pdf", (Guid id, HttpContext c, Inovab
     Baixar(c, u => s.NotificacaoPreferenciaPdfAsync(u, id))).RequireAuthorization(Permissoes.LocacaoVer);
 // Locação: contrato ou acordo preenchido a partir de um modelo Word (?modelo=&acordo=historicoId)
 app.MapGet("/locacao/{id:guid}/documento", (Guid id, Guid modelo, Guid? acordo, HttpContext c, Inovabens.Core.Locacao.LocacaoDocumentosService s) =>
-    Baixar(c, u => s.GerarAsync(u, id, modelo, acordo))).RequireAuthorization(Permissoes.LocacaoVer);
+    Baixar(c, u => s.GerarAsync(u, id, modelo, acordo, c.RequestAborted))).RequireAuthorization(Permissoes.LocacaoVer);
 // Locação: laudo da vistoria (PDF da empresa de vistoria, guardado no Drive)
 app.MapGet("/locacao/vistoria/{id:guid}/laudo", (Guid id, HttpContext c, Inovabens.Core.Locacao.VistoriaService s) =>
     Baixar(c, u => s.LaudoAsync(u, id))).RequireAuthorization(Permissoes.LocacaoVer);
@@ -483,7 +484,7 @@ imovel.MapGet("extrato.xlsx", (Guid id, DateOnly? de, DateOnly? ate, TipoExtrato
     .RequireAuthorization(Permissoes.FinanceiroExportar);
 
 // Documento da proposta: PDF padrão ou modelo Word preenchido (?modelo=<id>); e o arquivo original de um modelo (admin)
-app.MapGet("/crm/propostas/{id:guid}/documento", (Guid id, Guid? modelo, HttpContext c, DocumentosService d) => Baixar(c, u => d.GerarAsync(u, id, modelo)))
+app.MapGet("/crm/propostas/{id:guid}/documento", (Guid id, Guid? modelo, HttpContext c, DocumentosService d) => Baixar(c, u => d.GerarAsync(u, id, modelo, c.RequestAborted)))
     .RequireAuthorization(Permissoes.CrmVer);
 // Peça gerada de um post para redes sociais (imagem, vídeo, música), para baixar e publicar à mão
 app.MapGet("/imoveis/posts/arquivo/{id:guid}", (Guid id, HttpContext c, Inovabens.Core.Redes.PostsService p) => Baixar(c, u => p.ArquivoAsync(u, id, c.RequestAborted)))
@@ -494,9 +495,12 @@ app.MapGet("/admin/modelos/{id:guid}/arquivo", (Guid id, HttpContext c, Document
 var site = app.MapGroup("/site").AllowAnonymous();
 site.MapGet("imovel/{id:guid}", FichaSite);
 // Temporada no site: dias livres, estimativa (?entrada=&saida=) e pedido de reserva (POST volta com ?ok= ou ?erro=)
-site.MapGet("temporada/{id:guid}", async (Guid id, DateOnly? entrada, DateOnly? saida, string? ok, string? erro, HttpContext c,
-    ImoveisService s, TemporadaService t) =>
+site.MapGet("temporada/{id:guid}", async (Guid id, DateOnly? entrada, DateOnly? saida, string? ok, string? erro, string? sel, HttpContext c,
+    ImoveisService s, TemporadaService t, InovabensOpcoes op) =>
 {
+    // avisos só quando vieram do próprio envio (selo): texto livre na URL apareceria como mensagem oficial da Inova Bens
+    if (ok is not null && sel != SeloAviso(op, id, "ok", ok)) ok = null;
+    if (erro is not null && sel != SeloAviso(op, id, "erro", erro)) erro = null;
     var u = UsuarioAtual.De(c.User);
     ImovelDetalhe? d = u is not null && u.Pode(Permissoes.ImoveisVer)
         ? await s.DetalheAsync(u, id)
@@ -508,7 +512,7 @@ site.MapGet("temporada/{id:guid}", async (Guid id, DateOnly? entrada, DateOnly? 
     return new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<Inovabens.Web.Components.Site.TemporadaSite>(
         new { T = pub, Fotos = await s.FotosTemporadaAsync(id, site: !(u is not null && u.Pode(Permissoes.ImoveisVer)), c.RequestAborted), Entrada = entrada, Saida = saida, Cotacao = cot, Codigo = ok, Erro = erro });
 });
-site.MapPost("temporada/{id:guid}", async (Guid id, HttpContext c, TemporadaService t) =>
+site.MapPost("temporada/{id:guid}", async (Guid id, HttpContext c, TemporadaService t, InovabensOpcoes op) =>
 {
     var f = await c.Request.ReadFormAsync(c.RequestAborted);
     var form = new PedidoReservaForm
@@ -524,10 +528,15 @@ site.MapPost("temporada/{id:guid}", async (Guid id, HttpContext c, TemporadaServ
     {
         var codigo = await t.PedidoAsync(id, form, c.RequestAborted);
         if (codigo is null && SemPaginaDeErro(c.Request)) return Results.NotFound();
-        return Results.Redirect($"{volta}&ok={Uri.EscapeDataString(codigo!)}");
+        return Results.Redirect($"{volta}&ok={Uri.EscapeDataString(codigo!)}&sel={SeloAviso(op, id, "ok", codigo!)}");
     }
-    catch (RegraNegocioException ex) { return Results.Redirect($"{volta}&erro={Uri.EscapeDataString(ex.Message)}"); }
+    catch (RegraNegocioException ex)
+    {
+        return Results.Redirect($"{volta}&erro={Uri.EscapeDataString(ex.Message)}&sel={SeloAviso(op, id, "erro", ex.Message)}");
+    }
 }).DisableAntiforgery();
+static string SeloAviso(InovabensOpcoes op, Guid id, string tipo, string texto) =>
+    Convert.ToHexStringLower(System.Security.Cryptography.HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(op.SegredoHmac), System.Text.Encoding.UTF8.GetBytes($"temporada|{id}|{tipo}|{texto}")))[..20];
 static string? NuloSeVazio(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 site.MapGet("imovel/{id:guid}/simulador", (Guid id, HttpContext c, ImoveisService s, EmpreendimentosService emp, TaxasFinanciamentoService t, TemporadaService tp, InovabensOpcoes op) => PaginaImovelSite(id, c, s, emp, t, tp, op));
 // Para agentes de IA: a ficha e a lista em Markdown, e o feed de todos os anúncios públicos em schema.org (JSON-LD)
@@ -671,21 +680,23 @@ manutencaoPublica.MapPost("chamado/{token}", async (string token, HttpContext c,
 }).DisableAntiforgery().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(60_000_000));
 
 var paginaImovel = app.MapGroup("/" + PaginasImovelService.Prefixo).AllowAnonymous();
-paginaImovel.MapGet("{slug}", async (string slug, HttpContext c, PaginasImovelService s) =>
+paginaImovel.MapGet("{slug}", async (string slug, HttpContext c, PaginasImovelService s, ContagemUnica unica) =>
 {
     var pg = await s.PublicaAsync(slug, UsuarioAtual.De(c.User), c.RequestAborted);
     if (pg is null) return Results.NotFound();
     c.Response.Headers.CacheControl = pg.Previa ? "private, no-store" : "public, max-age=300";
     // medição: visitante de verdade (sem login, não robô); usuários do sistema conferindo a página não contam
-    if (!pg.Previa && c.User.Identity?.IsAuthenticated != true && !PaginasImovelService.EhRobo(c.Request.Headers.UserAgent))
+    if (!pg.Previa && c.User.Identity?.IsAuthenticated != true && !PaginasImovelService.EhRobo(c.Request.Headers.UserAgent)
+        && unica.Primeira($"{c.Connection.RemoteIpAddress}|{slug}|v"))
         await s.RegistrarEventoAsync(slug, PaginaImovelEvento.Visita,
             PaginasImovelService.Origem(c.Request.Query["utm_source"], c.Request.Headers.Referer), c.RequestAborted);
     return new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<Inovabens.Web.Components.Site.LandingImovel>(new { Dados = pg });
 });
 // clique no WhatsApp (enviado pelo navegador com sendBeacon ao clicar no botão); sempre 204, sem revelar nada
-paginaImovel.MapPost("{slug}/contato", async (string slug, string? o, HttpContext c, PaginasImovelService s) =>
+paginaImovel.MapPost("{slug}/contato", async (string slug, string? o, HttpContext c, PaginasImovelService s, ContagemUnica unica) =>
 {
-    if (c.User.Identity?.IsAuthenticated != true && !PaginasImovelService.EhRobo(c.Request.Headers.UserAgent))
+    if (c.User.Identity?.IsAuthenticated != true && !PaginasImovelService.EhRobo(c.Request.Headers.UserAgent)
+        && unica.Primeira($"{c.Connection.RemoteIpAddress}|{slug}|w"))
         await s.RegistrarEventoAsync(slug, PaginaImovelEvento.Whatsapp, PaginasImovelService.Origem(o, null), c.RequestAborted);
     return Results.NoContent();
 }).DisableAntiforgery();
@@ -975,6 +986,7 @@ static async Task<IResult> Baixar(HttpContext c, Func<UsuarioAtual, Task<Arquivo
     catch (AcessoNegadoException e) { return Results.Problem(e.Message, statusCode: 403); }
     catch (NaoEncontradoException e) { return Results.Problem(e.Message, statusCode: 404); }
     catch (RegraNegocioException e) { return Results.Problem(e.Message, statusCode: 400); }
+    catch (ServicoIndisponivelException e) { return Results.Problem(e.Message, statusCode: 503); }
 }
 
 /// <summary>

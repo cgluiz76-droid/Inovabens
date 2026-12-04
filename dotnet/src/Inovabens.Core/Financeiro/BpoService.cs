@@ -176,7 +176,9 @@ public sealed class BpoService(IDbContextFactory<InovabensDb> fabrica, IArmazena
         {
             lock (TravaPdfium)
             {
-                using var doc = Docnet.Core.DocLib.Instance.GetDocReader(pdf, new Docnet.Core.Models.PageDimensions(2.0));
+                // cada página cabe em 1240×1754 px (A4 a ~150 dpi), mantendo a proporção: com escala fixa, um PDF
+                // pequeno que declara página gigante pedia GBs de memória ao renderizar e derrubava o servidor
+                using var doc = Docnet.Core.DocLib.Instance.GetDocReader(pdf, new Docnet.Core.Models.PageDimensions(1240, 1754));
                 var total = doc.GetPageCount();
                 if (total == 0) return null;
                 var saida = new List<byte[]>();

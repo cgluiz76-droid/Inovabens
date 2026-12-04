@@ -115,9 +115,8 @@ public static class Vinculos
     /// </summary>
     public static async Task ConfirmarExclusaoAsync(InovabensDb db, UsuarioAtual u, string? senha, string tabela, Guid id, string nome, params string[] composicao)
     {
-        var hash = await db.Usuarios.Where(x => x.Id == u.Id).Select(x => x.SenhaHash).SingleOrDefaultAsync();
-        if (string.IsNullOrEmpty(senha) || hash is null || !Servicos.Senhas.Confere(hash, senha))
-            throw new RegraNegocioException("senha", "Senha incorreta. Digite a sua senha de login para confirmar a exclusão.");
+        await Servicos.AuthService.ReconfirmarSenhaAsync(db, u.Id, senha, "senha",
+            "Senha incorreta. Digite a sua senha de login para confirmar a exclusão.");
         await ExigirSemVinculosAsync(db, tabela, id, nome, composicao);
     }
 

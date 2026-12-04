@@ -239,7 +239,7 @@ public sealed class DocumentosService(IDbContextFactory<InovabensDb> fabrica, Pr
     /// Documento da proposta: sem modelo, o PDF padrão; com modelo, o .docx preenchido convertido em PDF (ou o próprio .docx
     /// quando não há LibreOffice). Fica registrado na auditoria.
     /// </summary>
-    public async Task<Arquivo> GerarAsync(UsuarioAtual u, Guid propostaId, Guid? modeloId = null)
+    public async Task<Arquivo> GerarAsync(UsuarioAtual u, Guid propostaId, Guid? modeloId = null, CancellationToken ct = default)
     {
         u.Exigir(P.CrmVer);
         var d = await CarregarAsync(u, propostaId);
@@ -256,7 +256,7 @@ public sealed class DocumentosService(IDbContextFactory<InovabensDb> fabrica, Pr
             modeloNome = m.Nome;
             var docx = Docx.Preencher(m.Conteudo, Valores(d));
             var nome = $"{(m.Tipo == TipoModeloDocumento.CONTRATO ? "contrato" : "proposta")}-{d.Imovel.Codigo}-n{p.Numero}";
-            arquivo = await conversor.ConverterAsync(docx) is { } pdf
+            arquivo = await conversor.ConverterAsync(docx, ct) is { } pdf
                 ? new Arquivo(pdf, $"{nome}.pdf", RelatoriosService.TipoPdf)
                 : new Arquivo(docx, $"{nome}.docx", Docx.Tipo);
         }

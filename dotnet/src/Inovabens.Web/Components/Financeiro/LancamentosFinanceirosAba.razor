@@ -70,6 +70,15 @@
                 <input type="checkbox" @bind="filtro.NaoEnviadosBpo" @bind:after="Carregar" /> Não enviados ao BPO
             </label>
         }
+        <label class="campo-inline">
+            <span>Ordem</span>
+            <select class="input" @bind="ordem" @bind:after="() => pagina = 1">
+                <option value="@OrdemLinhas.RECENTES">Mais recentes primeiro</option>
+                <option value="@OrdemLinhas.ANTIGOS">Mais antigos primeiro</option>
+                <option value="@OrdemLinhas.MAIOR_VALOR">Maior valor</option>
+                <option value="@OrdemLinhas.MENOR_VALOR">Menor valor</option>
+            </select>
+        </label>
         <label class="campo-inline"><span>Buscar</span><input class="input" placeholder="nº, descrição, conta ou observação" @bind="filtro.Busca" /></label>
         <button type="submit" class="btn-primary" disabled="@Ocupado">Filtrar</button>
         <span class="atalhos-periodo">
@@ -119,18 +128,15 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @if (filtro.De is not null)
+                    @if (filtro.De is not null && SaldoAnteriorNoTopo)
                     {
-                        <tr class="saldo-anterior">
-                            <td></td><td>@Texto.Data(filtro.De)</td><td colspan="@(filtro.Projetado ? 4 : 3)"><b>Saldo anterior</b></td>
-                            <td class="num"><b>@Sinal(ex.SaldoAnterior)</b></td><td></td>
-                        </tr>
+                        @LinhaSaldoAnterior
                     }
                     @if (ex.Linhas.Count == 0)
                     {
                         <tr><td colspan="8" class="vazio">@(filtro.Projetado ? "Nenhum título no período." : "Nenhum título liquidado no período.")</td></tr>
                     }
-                    @foreach (var l in ex.Linhas)
+                    @foreach (var l in LinhasDaPagina)
                     {
                         <tr class="@(l.Situacao == SituacaoLancamento.LIQUIDADO ? "" : "linha-projetada")">
                             <td class="nowrap mudo">@l.Numero</td>
@@ -160,12 +166,17 @@
                                     @if (PodeEditar)
                                     {
                                         <button class="btn-ghost mini" title="Editar" aria-label="Editar" disabled="@Ocupado" @onclick="() => Editar(l.Id)"><Icone Nome="lapis" /></button>
+                                        <button class="btn-ghost mini" title="Salvar como (novo lançamento com os mesmos dados)" aria-label="Salvar como" disabled="@Ocupado" @onclick="() => Copiar(l.Id)"><Icone Nome="copiar" /></button>
                                         <button class="btn-perigo mini" title="Excluir" aria-label="Excluir" disabled="@Ocupado"
                                                 @onclick="() => Excluir(l.Id, l.Numero, l.Descricao, l.Valor, l.Vencimento, l.Recorrente)"><Icone Nome="lixeira" /></button>
                                     }
                                 }
                             </td>
                         </tr>
+                    }
+                    @if (filtro.De is not null && !SaldoAnteriorNoTopo && pagina >= UltimaPagina)
+                    {
+                        @LinhaSaldoAnterior
                     }
                 </tbody>
                 <tfoot>
@@ -178,6 +189,10 @@
                 </tfoot>
             </table>
         </div>
+        @if (ex.Linhas.Count > TamanhoPagina)
+        {
+            <Paginacao Pagina="pagina" Total="ex.Linhas.Count" TamanhoPagina="TamanhoPagina" AoMudar="p => pagina = p" />
+        }
 
         <h3 class="espaco-topo">Em aberto <span class="pequeno mudo">(a pagar e a receber · fora do saldo real)</span></h3>
         @if (ex.Abertos.Count == 0)
@@ -210,6 +225,7 @@
                                     {
                                         <button class="btn-primary mini" disabled="@Ocupado" @onclick="() => AbrirLiquidacao(a)">@(a.Valor < 0 ? "Pagar" : "Receber")</button>
                                         <button class="btn-ghost mini" title="Editar" aria-label="Editar" disabled="@Ocupado" @onclick="() => Editar(a.Id)"><Icone Nome="lapis" /></button>
+                                        <button class="btn-ghost mini" title="Salvar como (novo lançamento com os mesmos dados)" aria-label="Salvar como" disabled="@Ocupado" @onclick="() => Copiar(a.Id)"><Icone Nome="copiar" /></button>
                                         <button class="btn-perigo mini" title="Excluir" aria-label="Excluir" disabled="@Ocupado"
                                                 @onclick="() => Excluir(a.Id, a.Numero, a.Descricao, a.Valor, a.Vencimento, a.Recorrente)"><Icone Nome="lixeira" /></button>
                                     }
@@ -261,7 +277,8 @@
 
 @if (form is not null)
 {
-    <Modal Titulo="@TituloForm" AoFechar="Fechar">
+    @* largo e em 4 colunas: no notebook (1366×768) o formulário inteiro cabe sem rolar; no celular vira 1 coluna *@
+    <Modal Titulo="@TituloForm" AoFechar="Fechar" Largo>
         <EditForm Model="form" OnValidSubmit="Salvar" class="formulario">
             <DataAnnotationsValidator />
             <MensagemErro Texto="@ErroModal" />
@@ -269,14 +286,14 @@
             {
                 <p class="pequeno mudo">Título <b>@numeroEditando</b></p>
             }
-            <div class="grade-2">
+            <div class="grade-4">
                 <label class="campo">
                     <span>Vencimento</span>
-                    <InputDate class="input" @bind-Value="form.Data" />
+                    <InputDate class="input" @bind-Value="form.Data" @bind-Value:after="AoMudarVencimento" />
                     <ValidationMessage For="() => form.Data" />
                 </label>
                 <label class="campo">
-                    <span>Valor (R$) @(form.Tipo == TipoConta.RECEITA ? "— entra como positivo" : "— entra como negativo")</span>
+                    <span>Valor (R$) · @(form.Tipo == TipoConta.RECEITA ? "entrada" : "saída")</span>
                     <InputNumber class="input" step="0.01" min="0.01" @bind-Value="form.Valor" />
                     <ValidationMessage For="() => form.Valor" />
                 </label>
@@ -317,40 +334,39 @@
                     </div>
                     <ValidationMessage For="() => form.ContaId" />
                 </label>
-                <label class="check col-2">
-                    <InputCheckbox @bind-Value="form.Liquidado" /> @(form.Tipo == TipoConta.RECEITA ? "Já recebido (liquidado)" : "Já pago (liquidado)")
-                </label>
-                @if (form.Liquidado)
-                {
-                    <label class="campo">
-                        <span>Data do @(form.Tipo == TipoConta.RECEITA ? "recebimento" : "pagamento")</span>
-                        <InputDate class="input" @bind-Value="form.DataLiquidacao" />
-                        <ValidationMessage For="() => form.DataLiquidacao" />
+                <div class="campo">
+                    <label class="check">
+                        <InputCheckbox @bind-Value="form.Liquidado" @bind-Value:after="AoMarcarLiquidado" /> @(form.Tipo == TipoConta.RECEITA ? "Já recebido (liquidado)" : "Já pago (liquidado)")
                     </label>
-                    <p class="pequeno mudo">Entra no saldo nesta data.</p>
-                }
+                    @if (form.Liquidado)
+                    {
+                        <InputDate class="input" title="Entra no saldo nesta data" aria-label="@($"Data do {(form.Tipo == TipoConta.RECEITA ? "recebimento" : "pagamento")}")"
+                                   @bind-Value="form.DataLiquidacao" @bind-Value:after="() => liquidacaoAlterada = true" />
+                        <ValidationMessage For="() => form.DataLiquidacao" />
+                    }
+                    else
+                    {
+                        <span class="pequeno mudo">Fica em aberto até ser @(form.Tipo == TipoConta.RECEITA ? "recebido" : "pago").</span>
+                    }
+                </div>
                 @if (contasBancarias.Count > 0)
                 {
                     @* opcional: quando a imobiliária paga/recebe pelo banco dela, o lançamento entra no saldo e na conciliação da conta *@
                     <label class="campo col-2">
                         <span>Conta bancária da imobiliária (opcional)</span>
-                        <select @key='("ContaBancariaForm", contasBancarias)' class="input" @bind="ContaBancariaForm">
+                        <select @key='("ContaBancariaForm", contasBancarias)' class="input" @bind="ContaBancariaForm"
+                                title="Escolha quando o dinheiro saiu/entrou por uma conta do Financeiro da Imobiliária. Não lance de novo lá.">
                             <option value="">Não passou pela conta da imobiliária</option>
                             @foreach (var c in contasBancarias.Where(c => c.Conta.Ativa || c.Conta.Id == form.ContaBancariaId))
                             {
                                 <option value="@c.Conta.Id">@c.Conta.Nome</option>
                             }
                         </select>
-                        <span class="pequeno mudo">Escolha quando o dinheiro saiu/entrou por uma conta do Financeiro da Imobiliária. Não lance de novo lá.</span>
                     </label>
-                }
-                else
-                {
-                    <p class="pequeno mudo col-2">Fica <b>em aberto</b> (fora do saldo real) até ser @(form.Tipo == TipoConta.RECEITA ? "recebido" : "pago"); depois do vencimento aparece como em atraso.</p>
                 }
                 <label class="campo col-2">
                     <span>Observação</span>
-                    <InputTextArea class="input" rows="2" @bind-Value="form.Observacao" />
+                    <InputTextArea class="input" rows="1" @bind-Value="form.Observacao" />
                 </label>
                 <div class="campo col-2">
                     <span>Documento / recibo</span>
@@ -361,7 +377,7 @@
                     else
                     {
                         <div>
-                            <label class="btn-ghost mini" style="display:inline-block">
+                            <label class="btn-ghost mini" style="display:inline-block" title="Enviado ao salvar. Fica no Drive em “07 - Financeiro/&lt;ano&gt;” da pasta do imóvel.">
                                 📎 Anexar documento…
                                 <InputFile OnChange="EscolherAnexos" class="oculto" disabled="@Ocupado" multiple />
                             </label>
@@ -369,6 +385,7 @@
                             {
                                 <span class="pequeno mudo"> já anexado(s): @contagem.GetValueOrDefault(eid)</span>
                             }
+                            <span class="pequeno mudo"> enviado ao salvar, na pasta do imóvel no Drive</span>
                         </div>
                         @if (anexos.Count > 0)
                         {
@@ -382,7 +399,6 @@
                                 }
                             </ul>
                         }
-                        <p class="pequeno mudo">Enviado ao salvar. Fica no Drive em “07 - Financeiro/&lt;ano&gt;” da pasta do imóvel.</p>
                     }
                 </div>
                 @if (!deRecorrencia)
@@ -402,16 +418,21 @@
                             <InputNumber class="input" step="0.01" min="0.01" @bind-Value="form.ValorEstimado" />
                             <ValidationMessage For="() => form.ValorEstimado" />
                         </label>
-                        <p class="pequeno mudo col-2">A partir do mês seguinte, todo mês nasce um lançamento <b>previsto</b> nesse dia, com o valor estimado.
+                        <p class="pequeno mudo col-4">A partir do mês seguinte, todo mês nasce um lançamento <b>previsto</b> nesse dia, com o valor estimado.
                             Confirmado, ele vira título em aberto (ou já liquidado); também pode ser ignorado.</p>
                     }
                 }
                 else
                 {
-                    <p class="pequeno mudo col-2">↻ Título confirmado a partir de uma recorrência: altere a recorrência no lançamento de origem.</p>
+                    <p class="pequeno mudo col-4">↻ Título confirmado a partir de uma recorrência: altere a recorrência no lançamento de origem.</p>
                 }
             </div>
             <div class="acoes direita">
+                @if (editandoId is not null)
+                {
+                    <button type="button" class="btn-ghost" title="Salvar como: abre um novo lançamento com estes dados; o atual não muda"
+                            aria-label="Salvar como" disabled="@Ocupado" @onclick="SalvarComo"><Icone Nome="copiar" /></button>
+                }
                 <button type="button" class="btn-ghost" @onclick="Fechar">Cancelar</button>
                 <button type="submit" class="btn-primary" disabled="@Ocupado">Salvar</button>
             </div>
@@ -455,7 +476,7 @@
                 </label>
                 @if (!liquidando)
                 {
-                    <label class="check col-2"><InputCheckbox @bind-Value="confirmacao.Liquidado" /> Já @(confirmando.Valor < 0 ? "pago" : "recebido") (liquidado)</label>
+                    <label class="check col-2"><InputCheckbox @bind-Value="confirmacao.Liquidado" @bind-Value:after="() => confirmacao.DataLiquidacao = confirmacao.Data ?? confirmacao.DataLiquidacao" /> Já @(confirmando.Valor < 0 ? "pago" : "recebido") (liquidado)</label>
                 }
                 @if (liquidando || confirmacao.Liquidado)
                 {
@@ -492,6 +513,49 @@
 
     private FiltroLancamentos filtro = FiltroLancamentos.MesAtual();
     private ExtratoLancamentos? ex;
+
+    /* ordem e paginação só da tela: o extrato vem do serviço em ordem cronológica (data de liquidação, ou de
+       vencimento no projetado), com o saldo acumulado em cada linha; o PDF e o Excel saem nessa ordem */
+    private enum OrdemLinhas { RECENTES, ANTIGOS, MAIOR_VALOR, MENOR_VALOR }
+    private const int TamanhoPagina = 25;
+    private OrdemLinhas ordem = OrdemLinhas.RECENTES;
+    private int pagina = 1;
+    private int UltimaPagina => Math.Max(1, (int)Math.Ceiling((ex?.Linhas.Count ?? 0) / (double)TamanhoPagina));
+
+    private IEnumerable<LinhaLancamento> LinhasOrdenadas => ordem switch
+    {
+        OrdemLinhas.ANTIGOS => ex!.Linhas,
+        OrdemLinhas.MAIOR_VALOR => ex!.Linhas.OrderByDescending(l => Math.Abs(l.Valor)),
+        OrdemLinhas.MENOR_VALOR => ex!.Linhas.OrderBy(l => Math.Abs(l.Valor)),
+        _ => ex!.Linhas.Reverse(),
+    };
+    private IEnumerable<LinhaLancamento> LinhasDaPagina => LinhasOrdenadas.Skip((Math.Min(pagina, UltimaPagina) - 1) * TamanhoPagina).Take(TamanhoPagina);
+
+    /// <summary>Saldo anterior fica antes da linha mais antiga: no topo, ou no fim da última página quando os recentes vêm primeiro.</summary>
+    private bool SaldoAnteriorNoTopo => ordem != OrdemLinhas.RECENTES;
+
+    private RenderFragment LinhaSaldoAnterior => @<tr class="saldo-anterior">
+        <td></td><td>@Texto.Data(filtro.De)</td><td colspan="@(filtro.Projetado ? 4 : 3)"><b>Saldo anterior</b></td>
+        <td class="num"><b>@Sinal(ex!.SaldoAnterior)</b></td><td></td>
+    </tr>;
+
+    /// <summary>A data do pagamento acompanha o vencimento até o usuário mudá-la.</summary>
+    private bool liquidacaoAlterada;
+
+    private void AoMudarVencimento()
+    {
+        if (form is not null && !liquidacaoAlterada) form.DataLiquidacao = form.Data;
+    }
+
+    /// <summary>Ao marcar "Já pago/recebido", sugere a data do vencimento (pode ser alterada).</summary>
+    private void AoMarcarLiquidado()
+    {
+        if (form is null || !form.Liquidado) return;
+        form.DataLiquidacao = form.Data ?? form.DataLiquidacao;
+        liquidacaoAlterada = false;
+    }
+
+    private Guid? ultimaContaBancaria;
 
     /// <summary>Ao ligar a recorrência, sugere o dia do vencimento e o próprio valor como estimado.</summary>
     private void AoMarcarRecorrencia()
@@ -532,7 +596,8 @@
     private string? ErroModal => ModalAberto ? Erro : null;
     private string? ErroTela => ModalAberto ? null : Erro;
 
-    private string TituloForm => (editandoId is null ? "Nova " : "Editar ") + (form!.Tipo == TipoConta.RECEITA ? "receita" : "despesa");
+    private string TituloForm => (editandoId is null ? "Nova " : "Editar ") + (form!.Tipo == TipoConta.RECEITA ? "receita" : "despesa")
+        + (editandoId is null && copiaDe is not null ? $" (cópia do título {copiaDe})" : "");
 
     private static string Sinal(decimal v) => v < 0 ? "−" + Texto.Moeda(-v) : Texto.Moeda(v);
 
@@ -611,7 +676,11 @@
         await Executar(async () =>
         {
             contas = await Servico.ContasAsync(incluirInativas: true);
-            if (Usuario.Pode(Permissoes.FinanceiroEmpresaVer)) contasBancarias = await FinanceiroEmpresa.ContasAsync(Usuario, incluirInativas: true);
+            if (Usuario.Pode(Permissoes.FinanceiroEmpresaVer))
+            {
+                contasBancarias = await FinanceiroEmpresa.ContasAsync(Usuario, incluirInativas: true);
+                ultimaContaBancaria = await Servico.UltimaContaBancariaAsync(Usuario);
+            }
             pessoas = (await Opcoes.PessoasAsync(Usuario)).Select(p => p.Nome).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         });
         await Carregar();
@@ -620,6 +689,7 @@
     private Task Carregar() => Executar(async () =>
     {
         ex = await Servico.ExtratoAsync(Usuario, ImovelId, filtro);
+        pagina = 1;
         contagem = await Comprovantes.ContagemAsync(Usuario, ImovelId);
         temBpo = await Bpo.TemResponsavelAsync(Usuario, ImovelId);
     });
@@ -661,6 +731,37 @@
         deRecorrencia = false;
         anexos.Clear();
         form = LancamentoForm.Novo(tipo);
+        liquidacaoAlterada = false;
+        // a última conta bancária usada já vem escolhida (se ainda estiver ativa)
+        if (ultimaContaBancaria is { } cb && contasBancarias.Any(c => c.Conta.Id == cb && c.Conta.Ativa)) form.ContaBancariaId = cb;
+    }
+
+    /// <summary>
+    /// "Salvar como": o formulário vira um lançamento novo com os mesmos dados, aberto para edição; o original não
+    /// muda. A recorrência não é copiada (geraria previstos em dobro) e os anexos ficam só no original.
+    /// </summary>
+    private void SalvarComo()
+    {
+        if (form is null) return;
+        var origem = numeroEditando;
+        editandoId = null;
+        numeroEditando = null;
+        deRecorrencia = false;
+        anexos.Clear();
+        form.Recorrente = false;
+        liquidacaoAlterada = true;
+        Erro = null;
+        Sucesso = null;
+        copiaDe = origem;
+    }
+
+    /// <summary>Nº do título de onde veio a cópia do "Salvar como" (só para o título do formulário).</summary>
+    private string? copiaDe;
+
+    private async Task Copiar(Guid id)
+    {
+        await Editar(id);
+        SalvarComo();
     }
 
     private async Task Editar(Guid id)
@@ -668,6 +769,8 @@
         LancamentoDetalhe? d = null;
         if (!await Executar(async () => d = await Servico.ObterAsync(Usuario, id))) return;
         editandoId = id;
+        copiaDe = null;
+        liquidacaoAlterada = true;
         numeroEditando = d!.Numero;
         deRecorrencia = d.Dados.OrigemId is not null;
         anexos.Clear();

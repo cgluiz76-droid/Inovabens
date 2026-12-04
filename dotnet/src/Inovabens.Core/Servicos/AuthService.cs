@@ -123,6 +123,26 @@ public sealed class AuthService(IDbContextFactory<InovabensDb> fabrica, AuditSer
 
     private static bool SenhaConfere(string hash, string senha) => Senhas.Confere(hash, senha);
 
+    /// <summary>
+    /// Reconfirmação de senha de quem já está logado (exclusão, troca de senha, desligar 2FA). Conta as falhas no
+    /// mesmo contador do login e respeita o bloqueio: sem isso, uma sessão roubada adivinhava a senha sem limite.
+    /// </summary>
+    internal static async Task ReconfirmarSenhaAsync(InovabensDb db, Guid usuarioId, string? senha, string campo, string mensagem)
+    {
+        var usr = await db.Usuarios.AsNoTracking().SingleOrDefaultAsync(x => x.Id == usuarioId)
+            ?? throw new RegraNegocioException(campo, mensagem);
+        if (usr.BloqueadoAte > DateTime.UtcNow)
+            throw new RegraNegocioException(campo, "Muitas tentativas erradas. Aguarde alguns minutos e tente de novo.");
+        if (string.IsNullOrEmpty(senha) || !SenhaConfere(usr.SenhaHash, senha))
+        {
+            await RegistrarFalha(db, usr);
+            throw new RegraNegocioException(campo, mensagem);
+        }
+        if (usr.TentativasFalhas > 0)
+            await db.Usuarios.Where(x => x.Id == usuarioId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.TentativasFalhas, 0).SetProperty(x => x.BloqueadoAte, (DateTime?)null));
+    }
+
     /* --------------------------- Minha conta --------------------------- */
 
     /// <summary>Troca a senha e devolve o novo selo (as sessões com o selo antigo são encerradas na revalidação).</summary>
@@ -130,9 +150,8 @@ public sealed class AuthService(IDbContextFactory<InovabensDb> fabrica, AuditSer
     {
         Validacao.Validar(form);
         await using var db = await fabrica.CreateDbContextAsync();
+        await ReconfirmarSenhaAsync(db, u.Id, form.SenhaAtual, nameof(AlterarSenhaForm.SenhaAtual), "Senha atual incorreta");
         var usr = await db.Usuarios.SingleAsync(x => x.Id == u.Id);
-        if (!SenhaConfere(usr.SenhaHash, form.SenhaAtual))
-            throw new RegraNegocioException(nameof(AlterarSenhaForm.SenhaAtual), "Senha atual incorreta");
         usr.SenhaHash = Senhas.Hash(form.NovaSenha);
         audit.Registrar(db, u.Id, "usuarios", u.Id, "SENHA");
         await db.SaveChangesAsync();
@@ -173,10 +192,14 @@ public sealed class AuthService(IDbContextFactory<InovabensDb> fabrica, AuditSer
     public async Task TotpDesativarAsync(UsuarioAtual u, string senha, string? codigo)
     {
         await using var db = await fabrica.CreateDbContextAsync();
+        await ReconfirmarSenhaAsync(db, u.Id, senha, "senha", "Senha incorreta");
         var usr = await db.Usuarios.SingleAsync(x => x.Id == u.Id);
-        if (!SenhaConfere(usr.SenhaHash, senha)) throw new RegraNegocioException("senha", "Senha incorreta");
+        // código errado também conta: senha certa + chute do código não pode ser repetido sem limite
         if (usr.TotpAtivo && !await CodigoTotpAceito(db, usr, codigo))
+        {
+            await RegistrarFalha(db, usr);
             throw new RegraNegocioException("codigo", "Código inválido");
+        }
         usr.TotpAtivo = false;
         usr.TotpSecret = null;
         usr.TotpUltimoPasso = null;

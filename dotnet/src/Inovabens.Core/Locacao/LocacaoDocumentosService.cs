@@ -190,7 +190,7 @@ public sealed class LocacaoDocumentosService(IDbContextFactory<InovabensDb> fabr
     /* ------------------------------ geração ------------------------------ */
 
     /// <summary>Documento do contrato (modelo de contrato) ou de um acordo registrado (<paramref name="acordoId"/>).</summary>
-    public async Task<Arquivo> GerarAsync(UsuarioAtual u, Guid contratoId, Guid modeloId, Guid? acordoId = null)
+    public async Task<Arquivo> GerarAsync(UsuarioAtual u, Guid contratoId, Guid modeloId, Guid? acordoId = null, CancellationToken ct = default)
     {
         u.Exigir(P.LocacaoVer);
         var d = await locacao.ObterAsync(u, contratoId);
@@ -212,7 +212,7 @@ public sealed class LocacaoDocumentosService(IDbContextFactory<InovabensDb> fabr
         var valores = await ValoresAsync(db, d, acordo, acordoForm);
         var docx = Docx.Preencher(m.Conteudo, valores);
         var nome = m.Tipo == TipoModeloDocumento.CONTRATO_LOCACAO ? $"contrato-{d.Codigo}" : $"acordo-{d.Codigo}-{DatasBR.Hoje():yyyy-MM-dd}";
-        var arquivo = await conversor.ConverterAsync(docx) is { } pdf
+        var arquivo = await conversor.ConverterAsync(docx, ct) is { } pdf
             ? new Arquivo(pdf, $"{nome}.pdf", RelatoriosService.TipoPdf)
             : new Arquivo(docx, $"{nome}.docx", Docx.Tipo);
         audit.Registrar(db, u.Id, "contratos_locacao", contratoId, "EXPORTAR", depois: new { modelo = m.Nome, arquivo = arquivo.Nome });

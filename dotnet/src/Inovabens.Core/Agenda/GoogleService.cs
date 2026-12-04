@@ -111,6 +111,16 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
     private static Task<GoogleConta?> ContaDe(InovabensDb db, Guid usuarioId) =>
         db.GoogleContas.SingleOrDefaultAsync(c => c.UsuarioId == usuarioId);
 
+    /// <summary>
+    /// Conta Google de usuário ativo. Sincronização e envio de eventos usam só esta: usuário desativado ou excluído deixa
+    /// de trocar dados com o Google (a conexão fica guardada e volta a valer se ele for reativado).
+    /// </summary>
+    private static Task<GoogleConta?> ContaAtivaDe(InovabensDb db, Guid usuarioId) =>
+        Ativas(db).SingleOrDefaultAsync(c => c.UsuarioId == usuarioId);
+
+    private static IQueryable<GoogleConta> Ativas(InovabensDb db) =>
+        db.GoogleContas.Where(c => db.Usuarios.Any(u => u.Id == c.UsuarioId && u.Ativo && u.ExcluidoEm == null));
+
     public async Task<StatusGoogle> StatusAsync(Guid usuarioId)
     {
         await using var db = await fabrica.CreateDbContextAsync();
@@ -243,7 +253,7 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
         await using var db = await fabrica.CreateDbContextAsync();
         var c = await db.Compromissos.Include(x => x.Imovel).SingleOrDefaultAsync(x => x.Id == compromissoId);
         if (c is null) return;
-        var conta = await ContaDe(db, c.ResponsavelId);
+        var conta = await ContaAtivaDe(db, c.ResponsavelId);
         if (conta is null) return;
         if (c.Status == StatusCompromisso.CANCELADO || c.ExcluidoEm is not null)
         {
@@ -281,7 +291,7 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
         EmSegundoPlano(async () =>
         {
             await using var db = await fabrica.CreateDbContextAsync();
-            if (await ContaDe(db, responsavelId) is { } conta) await RemoverEventoAsync(conta, eventId);
+            if (await ContaAtivaDe(db, responsavelId) is { } conta) await RemoverEventoAsync(conta, eventId);
         }, "remoção");
     }
 
@@ -305,7 +315,7 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
     {
         Exigir();
         await using var db = await fabrica.CreateDbContextAsync(ct);
-        var conta = await ContaDe(db, usuarioId) ?? throw new RegraNegocioException("_", "Conta Google não conectada");
+        var conta = await ContaAtivaDe(db, usuarioId) ?? throw new RegraNegocioException("_", "Conta Google não conectada");
         int importados = 0, atualizados = 0, cancelados = 0;
         string? pagina = null, proximoSync = null;
         do
@@ -402,7 +412,7 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
     {
         if (op.Integracoes.GoogleWebhookUrl is null || !Configurado) return;
         await using var db = await fabrica.CreateDbContextAsync();
-        if (await ContaDe(db, usuarioId) is not { } conta) return;
+        if (await ContaAtivaDe(db, usuarioId) is not { } conta) return;
         var canal = Guid.NewGuid().ToString();
         var r = await ChamarAsync<JsonElement>(conta, HttpMethod.Post, "/events/watch",
             new { id = canal, type = "web_hook", address = op.Integracoes.GoogleWebhookUrl, token = AssinaturaGoogle.TokenDoCanal(op.SegredoHmac, canal) });
@@ -429,7 +439,7 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
     {
         if (estado == "sync" || !AssinaturaGoogle.TokenDoCanalValido(op.SegredoHmac, canalId, token)) return;
         await using var db = await fabrica.CreateDbContextAsync();
-        var usuarioId = await db.GoogleContas.Where(c => c.CanalWatchId == canalId).Select(c => (Guid?)c.UsuarioId).SingleOrDefaultAsync();
+        var usuarioId = await Ativas(db).Where(c => c.CanalWatchId == canalId).Select(c => (Guid?)c.UsuarioId).SingleOrDefaultAsync();
         if (usuarioId is { } id) EmSegundoPlano(() => SincronizarAsync(id), "webhook");
     }
 
@@ -441,7 +451,7 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
         if (!Configurado) return;
         List<Guid> usuarios;
         await using (var db = await fabrica.CreateDbContextAsync(ct))
-            usuarios = await db.GoogleContas.Select(c => c.UsuarioId).ToListAsync(ct);
+            usuarios = await Ativas(db).Select(c => c.UsuarioId).ToListAsync(ct);
         foreach (var u in usuarios)
         {
             try { await SincronizarAsync(u, ct: ct); }
@@ -456,7 +466,7 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
         var limite = DateTime.UtcNow.AddDays(2);
         List<Guid> usuarios;
         await using (var db = await fabrica.CreateDbContextAsync(ct))
-            usuarios = await db.GoogleContas.Where(c => c.CanalExpiraEm == null || c.CanalExpiraEm < limite).Select(c => c.UsuarioId).ToListAsync(ct);
+            usuarios = await Ativas(db).Where(c => c.CanalExpiraEm == null || c.CanalExpiraEm < limite).Select(c => c.UsuarioId).ToListAsync(ct);
         foreach (var u in usuarios)
         {
             try { await IniciarWatchAsync(u); }

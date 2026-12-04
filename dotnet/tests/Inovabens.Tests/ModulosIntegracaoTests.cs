@@ -393,8 +393,10 @@ public class ModulosIntegracaoTests
         { Tipo = TipoConta.DESPESA, Data = DatasBR.Hoje().AddDays(-10), Valor = 90m, Descricao = $"Taxa {sufixo}", ContaId = conta.Id });
 
         var r = await alertas.VerificarAtrasadosAsync();
-        Assert.True(r.Criados >= 2); // admin e carla (ambos com financeiro:ver no banco de teste)
+        Assert.True(r.Criados >= 1);
         var alerta = (await alertas.ListarAsync(a.Admin, false)).Single(x => x.Dados.LancamentoId == id);
+        // carla tem financeiro:ver, mas o perfil dela só enxerga os próprios imóveis: não recebe alerta deste
+        Assert.DoesNotContain(await alertas.ListarAsync(a.Corretor, false), x => x.Dados.LancamentoId == id);
         Assert.Equal(TipoAlerta.TITULO_EM_ATRASO, alerta.Dados.Tipo);
         Assert.Equal(im, alerta.ImovelId);
         Assert.Contains("A pagar em atraso", alerta.Dados.Mensagem);

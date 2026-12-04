@@ -18,6 +18,9 @@ public sealed class ConversorPdf(ILogger<ConversorPdf> log)
     ];
 
     private readonly SemaphoreSlim fila = new(1, 1);
+    // fila curta: cada conversão pode levar até 90 s; pedidos além disto são recusados em vez de acumular
+    private const int MaxNaFila = 4;
+    private int naFila;
     private readonly Lazy<string?> caminho = new(() =>
         Environment.GetEnvironmentVariable("LIBREOFFICE_PATH") is { Length: > 0 } p && File.Exists(p) ? p : Candidatos.FirstOrDefault(File.Exists));
 
@@ -27,8 +30,16 @@ public sealed class ConversorPdf(ILogger<ConversorPdf> log)
     public async Task<byte[]?> ConverterAsync(byte[] docx, CancellationToken ct = default)
     {
         if (caminho.Value is not { } exe) return null;
+        if (Interlocked.Increment(ref naFila) > MaxNaFila)
+        {
+            Interlocked.Decrement(ref naFila);
+            throw new Comum.ServicoIndisponivelException("Muitos documentos sendo gerados agora. Tente de novo em instantes.");
+        }
+        bool entrou;
+        try { entrou = await fila.WaitAsync(TimeSpan.FromMinutes(3), ct); }
+        finally { Interlocked.Decrement(ref naFila); }
+        if (!entrou) throw new Comum.ServicoIndisponivelException("Muitos documentos sendo gerados agora. Tente de novo em instantes.");
         var pasta = Directory.CreateTempSubdirectory("inovabens-pdf-").FullName;
-        await fila.WaitAsync(ct);
         try
         {
             var entrada = Path.Combine(pasta, "documento.docx");
@@ -44,9 +55,11 @@ public sealed class ConversorPdf(ILogger<ConversorPdf> log)
             using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limite.CancelAfter(TimeSpan.FromSeconds(90));
             try { await proc.WaitForExitAsync(limite.Token); }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
+                // tempo esgotado ou quem pediu desistiu: o LibreOffice não fica rodando à toa
                 proc.Kill(entireProcessTree: true);
+                if (ct.IsCancellationRequested) throw;
                 log.LogWarning("LibreOffice demorou demais para converter o documento");
                 return null;
             }

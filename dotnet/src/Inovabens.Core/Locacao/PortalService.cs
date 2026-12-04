@@ -43,7 +43,9 @@ public sealed class PortalService(
         u.Exigir(P.LocacaoVer);
         await using var db = await fabrica.CreateDbContextAsync();
         var partes = await Partes(db, u, contratoId);
-        var locadores = partes.Where(p => p.Papel == PapelContratoLocacao.LOCADOR).Select(p => p.PessoaId).ToList();
+        var locadores = new List<Guid>();
+        foreach (var p in partes.Where(p => p.Papel == PapelContratoLocacao.LOCADOR))
+            if (await ProprietarioVisivel(db, u, p.PessoaId)) locadores.Add(p.PessoaId);
         var acessos = await db.PortalAcessos.AsNoTracking()
             .Where(a => a.RevogadoEm == null && ((a.Tipo == TipoPortal.INQUILINO && a.ContratoId == contratoId)
                 || (a.Tipo == TipoPortal.PROPRIETARIO && a.PessoaId != null && locadores.Contains(a.PessoaId.Value))))
@@ -62,6 +64,8 @@ public sealed class PortalService(
         {
             if (!partes.Any(p => p.PessoaId == pid && p.Papel == PapelContratoLocacao.LOCADOR))
                 throw new RegraNegocioException("_", "Esta pessoa não é locadora do contrato.");
+            if (!await ProprietarioVisivel(db, u, pid))
+                throw new AcessoNegadoException("O portal deste proprietário mostra contratos de imóveis fora da sua carteira.");
             a = await db.PortalAcessos.FirstOrDefaultAsync(x => x.Tipo == TipoPortal.PROPRIETARIO && x.PessoaId == pid && x.RevogadoEm == null);
             a ??= new PortalAcesso { Tipo = TipoPortal.PROPRIETARIO, PessoaId = pid };
         }
@@ -97,6 +101,14 @@ public sealed class PortalService(
     }
 
     private sealed record Parte(Guid PessoaId, PapelContratoLocacao Papel, string Nome, string? Fone);
+
+    /// <summary>
+    /// O portal do proprietário é por pessoa e lista todos os contratos dela: quem só vê a própria carteira (Corretor)
+    /// só recebe o link se todos esses contratos forem de imóveis que ele vê.
+    /// </summary>
+    private static async Task<bool> ProprietarioVisivel(InovabensDb db, UsuarioAtual u, Guid pessoaId) =>
+        !u.EscopoProprio || !await db.ContratoLocacaoPartes.AnyAsync(p => p.PessoaId == pessoaId && p.Papel == PapelContratoLocacao.LOCADOR
+            && !db.ContratosLocacao.Any(c => c.Id == p.ContratoId && db.Imoveis.VisiveisPara(u).Any(i => i.Id == c.ImovelId)));
 
     private static async Task<List<Parte>> Partes(InovabensDb db, UsuarioAtual u, Guid contratoId)
     {

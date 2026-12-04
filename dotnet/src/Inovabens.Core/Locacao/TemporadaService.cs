@@ -33,10 +33,54 @@ public sealed class TemporadaService(
     public const string CategoriaCaucao = "Devolução de caução de temporada";
     public const short DiasRepasse = 5;
 
-    private static readonly HttpClient Http = new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) })
+    // calendários externos: redirecionamentos seguidos à mão (cada destino passa por UrlCalendarioValida) e conexão só
+    // para IP público, conferido na hora de conectar (vale para o endereço salvo, cada redirecionamento e DNS trocado)
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        AllowAutoRedirect = false,
+        ConnectCallback = ConectarSoPublico,
+    })
     {
         Timeout = TimeSpan.FromSeconds(20),
     };
+
+    private static async ValueTask<Stream> ConectarSoPublico(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    {
+        var ips = await System.Net.Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct);
+        if (ips.Length == 0 || !ips.All(EnderecoPublico)) throw new HttpRequestException("endereço de rede interna não aceito.");
+        var s = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await s.ConnectAsync(new System.Net.IPEndPoint(ips[0], ctx.DnsEndPoint.Port), ct);
+            return new System.Net.Sockets.NetworkStream(s, ownsSocket: true);
+        }
+        catch
+        {
+            s.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>IP da internet pública (nada de loopback, rede privada, link-local, CGNAT, multicast nem a rede interna do Fly).</summary>
+    internal static bool EnderecoPublico(System.Net.IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip)) return false;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return !(b[0] is 0 or 10 or 127 || b[0] >= 224
+                || b[0] == 169 && b[1] == 254 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168
+                || b[0] == 100 && b[1] is >= 64 and <= 127);
+        }
+        var v6 = ip.GetAddressBytes();
+        return !(ip.Equals(System.Net.IPAddress.IPv6None) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast
+            || (v6[0] & 0xFE) == 0xFC); // fc00::/7 (inclui o fdaa:: do Fly)
+    }
+
+    /// <summary>Teto de eventos lidos de um calendário externo (cada um pode virar reserva e alerta).</summary>
+    internal const int MaxEventosIcal = 2000;
 
     private static string NovoToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(20)).ToLowerInvariant();
     private string Url(string caminho) => $"{op.WebUrl.TrimEnd('/')}/{caminho}";
@@ -815,11 +859,19 @@ public sealed class TemporadaService(
     internal static List<EventoIcal> LerIcal(string texto)
     {
         var linhas = new List<string>();
+        // desdobra com StringBuilder: somar strings copiava a linha inteira a cada pedaço (arquivo hostil = CPU quadrática)
+        StringBuilder? atual = null;
         foreach (var bruta in texto.Replace("\r\n", "\n").Split('\n'))
         {
-            if ((bruta.StartsWith(' ') || bruta.StartsWith('\t')) && linhas.Count > 0) linhas[^1] += bruta[1..];
-            else linhas.Add(bruta);
+            if ((bruta.StartsWith(' ') || bruta.StartsWith('\t')) && atual is not null)
+            {
+                if (atual.Length < 10_000) atual.Append(bruta.AsSpan(1)); // nenhum campo útil passa disso
+                continue;
+            }
+            if (atual is not null) linhas.Add(atual.ToString());
+            atual = new StringBuilder(bruta);
         }
+        if (atual is not null) linhas.Add(atual.ToString());
         var eventos = new List<EventoIcal>();
         string? uid = null, resumo = null;
         DateOnly? ini = null, fim = null;
@@ -833,6 +885,7 @@ public sealed class TemporadaService(
                 {
                     var f = fim is { } x && x > i ? x : i.AddDays(1);
                     eventos.Add(new EventoIcal(uid.Length > 300 ? uid[..300] : uid, i, f, resumo));
+                    if (eventos.Count >= MaxEventosIcal) break;
                 }
                 dentro = false;
                 continue;
@@ -949,8 +1002,17 @@ public sealed class TemporadaService(
 
     private static async Task<string> Baixar(string url, CancellationToken ct)
     {
-        if (!UrlCalendarioValida(url)) throw new InvalidDataException("endereço não aceito.");
-        using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        HttpResponseMessage resp;
+        for (var saltos = 0; ; saltos++)
+        {
+            if (!UrlCalendarioValida(url)) throw new InvalidDataException("endereço não aceito.");
+            resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)resp.StatusCode is < 300 or >= 400 || resp.Headers.Location is not { } destino) break;
+            resp.Dispose();
+            if (saltos >= 5) throw new InvalidDataException("redirecionamentos demais.");
+            url = new Uri(new Uri(url), destino).ToString(); // o destino também passa pela checagem do endereço
+        }
+        using var _ = resp;
         resp.EnsureSuccessStatusCode();
         await using var s = await resp.Content.ReadAsStreamAsync(ct);
         var buffer = new byte[2_000_001];

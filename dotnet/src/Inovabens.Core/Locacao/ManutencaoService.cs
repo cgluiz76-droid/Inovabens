@@ -127,7 +127,8 @@ public sealed class ManutencaoService(IDbContextFactory<InovabensDb> fabrica, Au
         return new ChamadoDetalhe(c, im.Codigo, Endereco(im), contrato?.Codigo, contrato?.Modalidade, contrato?.LimiteManutencao ?? 0,
             prestador?.NomeRazao, prestador?.Fone, locatario?.NomeRazao, locatario?.Fone, locador?.NomeRazao, locador?.Fone, orcs, arquivos, eventos,
             abatido, armazenamento.Habilitado ? pastas.Link(c.DrivePastaId) : null,
-            c.AprovacaoToken is { } tk && c.Status == StatusChamado.AGUARDANDO_APROVACAO ? Url($"aprovacao/{tk}") : null);
+            // o link de aprovação decide o orçamento em nome do proprietário: só quem pode editar a locação o vê
+            c.AprovacaoToken is { } tk && c.Status == StatusChamado.AGUARDANDO_APROVACAO && u.Pode(P.LocacaoEditar) ? Url($"aprovacao/{tk}") : null);
     }
 
     /// <summary>Pessoas para o orçamento: prestadores (perfil PRESTADOR) primeiro, com a especialidade; depois as demais.</summary>

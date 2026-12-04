@@ -228,7 +228,9 @@ public sealed class PessoasService(IDbContextFactory<InovabensDb> fabrica, Audit
     {
         u.Exigir(P.PessoasVer);
         await using var db = await fabrica.CreateDbContextAsync();
-        return await db.ImovelEnvolvidos.Where(e => e.PessoaId == pessoaId).Select(e => e.ImovelId).Distinct().ToListAsync();
+        // só imóveis que o usuário vê (corretor: os seus), como na ficha da pessoa
+        return await db.ImovelEnvolvidos.Where(e => e.PessoaId == pessoaId && db.Imoveis.VisiveisPara(u).Any(i => i.Id == e.ImovelId))
+            .Select(e => e.ImovelId).Distinct().ToListAsync();
     }
 
     /// <summary>Códigos dos imóveis de cada pessoa da lista (coluna "Imóveis").</summary>
@@ -238,7 +240,7 @@ public sealed class PessoasService(IDbContextFactory<InovabensDb> fabrica, Audit
         if (pessoas.Count == 0) return [];
         await using var db = await fabrica.CreateDbContextAsync();
         var pares = await db.ImovelEnvolvidos.Where(e => pessoas.Contains(e.PessoaId))
-            .Join(db.Imoveis.Where(i => i.ExcluidoEm == null), e => e.ImovelId, i => i.Id, (e, i) => new { e.PessoaId, i.Codigo })
+            .Join(db.Imoveis.VisiveisPara(u).Where(i => i.ExcluidoEm == null), e => e.ImovelId, i => i.Id, (e, i) => new { e.PessoaId, i.Codigo })
             .Distinct().ToListAsync();
         return pares.GroupBy(x => x.PessoaId).ToDictionary(g => g.Key, g => g.Select(x => x.Codigo).Order().ToList());
     }

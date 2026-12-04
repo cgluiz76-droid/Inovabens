@@ -96,10 +96,13 @@ public sealed class AlertasService(IDbContextFactory<InovabensDb> fabrica)
                    || (case when l.situacao = 'PREVISTO' then ' (previsto, a confirmar)' else '' end)
               from lancamentos_financeiros l
               join imoveis i on i.id = l.imovel_id
-              cross join (select distinct u2.id from usuarios u2
+              cross join (select distinct u2.id, pf.escopo_proprio from usuarios u2
+                            join perfis pf on pf.id = u2.perfil_id
                             join perfil_permissoes pp on pp.perfil_id = u2.perfil_id join permissoes m on m.id = pp.permissao_id
                            where m.codigo = 'financeiro:ver' and u2.ativo and u2.excluido_em is null) u
              where l.situacao in ('ABERTO', 'PREVISTO') and l.data < @hoje
+               -- perfil com escopo próprio só é avisado dos imóveis da sua carteira (como na lista de atrasados)
+               and (not u.escopo_proprio or i.corretor_responsavel_id = u.id)
                and l.excluido_em is null and i.excluido_em is null
             on conflict do nothing
             """, [new NpgsqlParameter("hoje", NpgsqlDbType.Date) { Value = DatasBR.Hoje() }], ct);

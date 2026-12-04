@@ -272,6 +272,19 @@ public sealed class LancamentosFinanceirosService(IDbContextFactory<InovabensDb>
 
     /* --------------------------------- CRUD -------------------------------- */
 
+    /// <summary>
+    /// Conta bancária da imobiliária usada no lançamento mais recente (de qualquer imóvel): sugestão padrão do
+    /// formulário, já que quase sempre o dinheiro passa pela mesma conta.
+    /// </summary>
+    public async Task<Guid?> UltimaContaBancariaAsync(UsuarioAtual u)
+    {
+        u.Exigir(P.FinanceiroVer);
+        await using var db = await fabrica.CreateDbContextAsync();
+        return await db.LancamentosFinanceiros.AsNoTracking()
+            .Where(l => l.ContaBancariaId != null && l.ExcluidoEm == null)
+            .OrderByDescending(l => l.CriadoEm).Select(l => l.ContaBancariaId).FirstOrDefaultAsync();
+    }
+
     public async Task<LancamentoDetalhe> ObterAsync(UsuarioAtual u, Guid id)
     {
         u.Exigir(P.FinanceiroVer);
