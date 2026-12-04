@@ -530,7 +530,8 @@ public class ModulosIntegracaoTests
         var resultados = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => Task.Run(() => auth.LoginAsync(email, $"errada-{i}", null))));
 
         // as recusadas por "conta bloqueada" não chegam a conferir a senha; todas as outras precisam ser contadas
-        var avaliadas = resultados.Count(r => r.Mensagem == "Credenciais inválidas.");
+        var avaliadas = resultados.Count(r => !r.ContaBloqueada);
+        Assert.All(resultados, r => Assert.Equal("Credenciais inválidas.", r.Mensagem)); // bloqueio não se revela
         await using var db = await a.S<IDbContextFactory<InovabensDb>>().CreateDbContextAsync();
         var usr = await db.Usuarios.AsNoTracking().SingleAsync(x => x.Id == uid);
         Assert.Equal(avaliadas, usr.TentativasFalhas);

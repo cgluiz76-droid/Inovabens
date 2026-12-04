@@ -66,19 +66,24 @@ public static class ImagemFoto
     public static IReadOnlyList<byte[]>? VersoesWeb(byte[] dados, IReadOnlyList<int> larguras, int qualidade = 80)
     {
         using var codec = SKCodec.Create(new SKMemoryStream(dados));
-        if (codec is null) return null;
-        using var decodificada = SKBitmap.Decode(codec);
+        if (codec is null || larguras.Count == 0) return null;
+        // a maior largura pedida vale para a foto já girada (em pé, a largura é a altura gravada)
+        var ladoGravado = codec.EncodedOrigin is SKEncodedOrigin.RightTop or SKEncodedOrigin.LeftBottom ? codec.Info.Height : codec.Info.Width;
+        using var decodificada = Decodificar(codec, larguras.Max() / (double)ladoGravado);
         if (decodificada is null) return null;
         using var orientada = Orientar(decodificada, codec.EncodedOrigin);
         var bitmap = orientada ?? decodificada;
 
+        // medidas finais calculadas sobre a foto original (já girada), não sobre a decodificação reduzida: o
+        // arredondamento fica igual ao de sempre (ex.: 1200×800 → 800×533)
+        var (larguraOrig, alturaOrig) = ladoGravado == codec.Info.Width ? (codec.Info.Width, codec.Info.Height) : (codec.Info.Height, codec.Info.Width);
         var versoes = new List<byte[]>(larguras.Count);
         foreach (var largura in larguras)
         {
-            var escala = Math.Min(1d, largura / (double)bitmap.Width);
-            using var reduzida = escala < 1
-                ? bitmap.Resize(new SKImageInfo((int)Math.Round(bitmap.Width * escala), Math.Max(1, (int)Math.Round(bitmap.Height * escala))),
-                    new SKSamplingOptions(SKCubicResampler.Mitchell))
+            var escala = Math.Min(1d, largura / (double)larguraOrig);
+            var (w, h) = ((int)Math.Round(larguraOrig * escala), Math.Max(1, (int)Math.Round(alturaOrig * escala)));
+            using var reduzida = w != bitmap.Width || h != bitmap.Height
+                ? bitmap.Resize(new SKImageInfo(w, h), new SKSamplingOptions(SKCubicResampler.Mitchell))
                 : null;
             using var imagem = SKImage.FromBitmap(reduzida ?? bitmap);
             using var webp = imagem.Encode(SKEncodedImageFormat.Webp, qualidade);
@@ -101,7 +106,10 @@ public static class ImagemFoto
     {
         using var codec = SKCodec.Create(new SKMemoryStream(dados));
         if (codec is null) return null;
-        using var decodificada = SKBitmap.Decode(codec);
+        var (cw, ch) = (codec.Info.Width, codec.Info.Height);
+        if (codec.EncodedOrigin is SKEncodedOrigin.RightTop or SKEncodedOrigin.LeftBottom) (cw, ch) = (ch, cw);
+        using var decodificada = cw <= 0 || ch <= 0 ? null
+            : Decodificar(codec, Math.Max(CompartilhamentoLargura / (double)cw, CompartilhamentoAltura / (double)ch));
         if (decodificada is null) return null;
         using var orientada = Orientar(decodificada, codec.EncodedOrigin);
         var b = orientada ?? decodificada;
@@ -133,7 +141,8 @@ public static class ImagemFoto
     {
         using var codec = SKCodec.Create(new SKMemoryStream(dados));
         if (codec is null) return null;
-        using var decodificada = SKBitmap.Decode(codec);
+        var maior = Math.Max(codec.Info.Width, codec.Info.Height);
+        using var decodificada = Decodificar(codec, ladoMaximo is { } lm && maior > 0 ? lm / (double)maior : 1);
         if (decodificada is null) return null;
 
         using var orientada = Orientar(decodificada, codec.EncodedOrigin);
@@ -147,6 +156,26 @@ public static class ImagemFoto
         using var imagem = SKImage.FromBitmap(reduzida ?? bitmap);
         using var codificada = imagem.Encode(formato, qualidade);
         return codificada?.ToArray();
+    }
+
+    /// <summary>
+    /// Teto de pixels decodificados (40 MP ≈ 160 MB em memória). O arquivo tem no máximo 25 MB, mas um PNG pequeno pode
+    /// declarar 30000×30000 px e exigir GBs ao decodificar, derrubando o servidor (1 GB) inteiro.
+    /// </summary>
+    public const long PixelsMaximos = 40_000_000;
+
+    /// <summary>
+    /// Decodifica sem passar do teto de pixels. Quando o resultado vai ser reduzido (<paramref name="escala"/> &lt; 1),
+    /// o JPEG já é decodificado menor (1/2, 1/4, 1/8), com folga de 2x para a redução final manter a nitidez; assim fotos
+    /// de câmeras de 100+ MP continuam funcionando. Null se não decodificar ou passar do teto.
+    /// </summary>
+    private static SKBitmap? Decodificar(SKCodec codec, double escala)
+    {
+        var info = codec.Info;
+        if (info.Width <= 0 || info.Height <= 0) return null;
+        var tamanho = escala * 2 < 1 ? codec.GetScaledDimensions((float)(escala * 2)) : info.Size;
+        if (tamanho.Width <= 0 || tamanho.Height <= 0 || (long)tamanho.Width * tamanho.Height > PixelsMaximos) return null;
+        return SKBitmap.Decode(codec, info.WithSize(tamanho));
     }
 
     /// <summary>Gira a imagem conforme o EXIF (fotos de celular). Espelhamentos, raros, ficam como estão. Null = já está certa.</summary>

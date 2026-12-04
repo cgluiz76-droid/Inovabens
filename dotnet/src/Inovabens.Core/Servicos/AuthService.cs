@@ -8,7 +8,8 @@ namespace Inovabens.Core.Servicos;
 
 public enum SituacaoLogin { Sucesso, Falha, PedeTotp }
 
-public sealed record ResultadoLogin(SituacaoLogin Situacao, UsuarioAtual? Usuario = null, string? Mensagem = null);
+/// <param name="ContaBloqueada">Só para uso interno (testes, diagnóstico): a tela mostra a mesma mensagem de credencial inválida.</param>
+public sealed record ResultadoLogin(SituacaoLogin Situacao, UsuarioAtual? Usuario = null, string? Mensagem = null, bool ContaBloqueada = false);
 
 public sealed record ConfiguracaoTotp(string Segredo, string OtpauthUrl);
 
@@ -44,7 +45,11 @@ public sealed class AuthService(IDbContextFactory<InovabensDb> fabrica, AuditSer
             return Falha("Credenciais inválidas.");
         }
         if (u.BloqueadoAte > DateTime.UtcNow)
-            return Falha("Conta temporariamente bloqueada por excesso de tentativas. Tente novamente mais tarde.");
+        {
+            // mesma resposta e mesmo custo de uma senha errada: a mensagem de bloqueio revelaria que o e-mail tem conta
+            SenhaConfere(u.SenhaHash, senha);
+            return Falha("Credenciais inválidas.") with { ContaBloqueada = true };
+        }
 
         if (!SenhaConfere(u.SenhaHash, senha) || !u.Ativo)
         {
@@ -78,6 +83,14 @@ public sealed class AuthService(IDbContextFactory<InovabensDb> fabrica, AuditSer
         return u is null ? null : await Montar(db, u);
     }
 
+    /// <summary>Usuário ativo com perfil e permissões atuais, para tarefas em segundo plano feitas em nome dele. null = inativo ou excluído.</summary>
+    internal static async Task<UsuarioAtual?> CarregarAsync(InovabensDb db, Guid usuarioId, CancellationToken ct = default)
+    {
+        var u = await db.Usuarios.AsNoTracking().Include(x => x.Perfil)
+            .SingleOrDefaultAsync(x => x.Id == usuarioId && x.ExcluidoEm == null && x.Ativo, ct);
+        return u is null ? null : await Montar(db, u);
+    }
+
     private static async Task<UsuarioAtual> Montar(InovabensDb db, Usuario u)
     {
         var perms = await db.PerfilPermissoes.Where(pp => pp.PerfilId == u.PerfilId)
@@ -100,9 +113,13 @@ public sealed class AuthService(IDbContextFactory<InovabensDb> fabrica, AuditSer
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.BloqueadoAte, ate));
     }
 
-    /// <summary>Bloqueio progressivo: a partir da 5ª falha seguida, 5 min, 10, 20... (máx. 24 h); antes disso, nenhum.</summary>
+    /// <summary>
+    /// Bloqueio progressivo: a partir da 5ª falha seguida, 5 min, 10, 15 (máx. 15 min); antes disso, nenhum.
+    /// Teto curto porque qualquer pessoa que saiba o e-mail consegue disparar o bloqueio: com 24 h, um atacante
+    /// mantinha a conta do administrador travada. A força bruta continua lenta (cerca de uma tentativa a cada 15 min).
+    /// </summary>
     internal static TimeSpan? TempoDeBloqueio(int falhas) =>
-        falhas < MaxFalhas ? null : TimeSpan.FromMinutes(Math.Min(5 * Math.Pow(2, falhas - MaxFalhas), 1440));
+        falhas < MaxFalhas ? null : TimeSpan.FromMinutes(Math.Min(5 * Math.Pow(2, falhas - MaxFalhas), 15));
 
     private static bool SenhaConfere(string hash, string senha) => Senhas.Confere(hash, senha);
 

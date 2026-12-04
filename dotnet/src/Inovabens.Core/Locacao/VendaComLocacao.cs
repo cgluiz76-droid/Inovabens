@@ -74,6 +74,9 @@ public static class VendaComLocacao
     public static async Task AplicarAsync(InovabensDb db, AuditService audit, UsuarioAtual u, Imovel im, DecisaoVenda? decisao)
     {
         var p = await PendenciasAsync(db, im.Id);
+        // a decisão encerra ou passa o contrato/temporada ao comprador: é mexer na locação, não só no imóvel
+        if (p.Tem && !u.Pode(Permissoes.LocacaoEditar))
+            throw new AcessoNegadoException("O imóvel tem locação em aberto: a venda precisa ser registrada por quem pode editar locações.");
         var just = Texto.Limpo(decisao?.Justificativa);
         if (p.Tem && just is null)
             throw new RegraNegocioException("venda", "O imóvel tem locação em aberto: informe a justificativa para seguir com a venda.");

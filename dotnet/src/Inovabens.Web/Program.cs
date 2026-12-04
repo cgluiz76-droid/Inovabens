@@ -56,6 +56,8 @@ builder.Services.AddDataProtection()
 
 // Autenticação por cookie (substitui JWT + refresh da API Node: o Blazor Server roda no servidor).
 builder.Services.AddCascadingAuthenticationState();
+// o cookie só é conferido em requisições HTTP; a tela interativa (circuito) é revalidada por este provedor
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, RevalidacaoCircuito>();
 builder.Services.AddAuthentication(UsuarioAtual.Esquema)
     .AddCookie(UsuarioAtual.Esquema, o =>
     {
@@ -92,30 +94,28 @@ var limiteLogin = int.TryParse(builder.Configuration["LOGIN_LIMITE_POR_MINUTO"],
 builder.Services.AddRateLimiter(o =>
 {
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(c =>
-        // site aberto a visitantes (páginas e fotos sem login): teto generoso por endereço, contra robôs que varrem tudo
-        // (a lista pode ter 200 cartões, cada um com a sua foto)
-        !HttpMethods.IsPost(c.Request.Method) ? (c.Request.Path.StartsWithSegments("/site") || c.Request.Path.StartsWithSegments("/portal")
-            ? RateLimitPartition.GetFixedWindowLimiter("site:" + (c.Connection.RemoteIpAddress?.ToString() ?? "?"),
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) })
-            : RateLimitPartition.GetNoLimiter(""))
-        : c.Request.Path.Equals("/login", StringComparison.OrdinalIgnoreCase)
-            ? RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "?",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = limiteLogin, Window = TimeSpan.FromMinutes(1) })
-        // formulário de contato das páginas de imóvel (público): poucos envios por endereço, contra spam
-        : (c.Request.Path.StartsWithSegments("/" + PaginasImovelService.Prefixo) && c.Request.Path.Value!.EndsWith("/formulario", StringComparison.Ordinal))
-            // links públicos da manutenção (inquilino abre chamado, proprietário aprova): mesmo teto
-            || c.Request.Path.StartsWithSegments("/chamado") || c.Request.Path.StartsWithSegments("/aprovacao")
-            || c.Request.Path.StartsWithSegments("/site/temporada")
-            ? RateLimitPartition.GetFixedWindowLimiter("form:" + (c.Connection.RemoteIpAddress?.ToString() ?? "?"),
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10) })
-            : RateLimitPartition.GetNoLimiter(""));
+    {
+        var ip = c.Connection.RemoteIpAddress?.ToString() ?? "?";
+        return LimiteDaRequisicao(c.Request) switch
+        {
+            // site aberto a visitantes (páginas e fotos sem login): teto generoso por endereço, contra robôs que varrem tudo
+            // (a lista pode ter 200 cartões, cada um com a sua foto)
+            LimiteRequisicao.Site => RateLimitPartition.GetFixedWindowLimiter("site:" + ip,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) }),
+            LimiteRequisicao.Login => RateLimitPartition.GetFixedWindowLimiter(ip,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = limiteLogin, Window = TimeSpan.FromMinutes(1) }),
+            LimiteRequisicao.Formulario => RateLimitPartition.GetFixedWindowLimiter("form:" + ip,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10) }),
+            _ => RateLimitPartition.GetNoLimiter(""),
+        };
+    });
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.OnRejected = (ctx, ct) => new ValueTask(ctx.HttpContext.Response.WriteAsync(
-        ctx.HttpContext.Request.Path.Value?.EndsWith("/formulario") == true
-            || ctx.HttpContext.Request.Path.StartsWithSegments("/chamado") || ctx.HttpContext.Request.Path.StartsWithSegments("/aprovacao")
-            || ctx.HttpContext.Request.Path.StartsWithSegments("/site/temporada")
-            ? "Muitos envios a partir deste endereço. Aguarde alguns minutos ou fale conosco pelo WhatsApp."
-            : "Muitas tentativas de login a partir deste endereço. Aguarde um minuto e tente de novo.", ct));
+    o.OnRejected = (ctx, ct) => new ValueTask(ctx.HttpContext.Response.WriteAsync(LimiteDaRequisicao(ctx.HttpContext.Request) switch
+    {
+        LimiteRequisicao.Formulario => "Muitos envios a partir deste endereço. Aguarde alguns minutos ou fale conosco pelo WhatsApp.",
+        LimiteRequisicao.Login => "Muitas tentativas de login a partir deste endereço. Aguarde um minuto e tente de novo.",
+        _ => "Muitas requisições a partir deste endereço. Aguarde um minuto e tente de novo.",
+    }, ct));
 });
 
 var app = builder.Build();
@@ -586,11 +586,10 @@ site.MapGet("foto/{midiaId:guid}/{arquivo}", async (Guid midiaId, string arquivo
     var largura = l is { } x && ImoveisService.LarguraValida(x) ? x : ImoveisService.LarguraTela;
     if (!await s.FotoNoSiteAsync(midiaId, arquivo, c.RequestAborted)) return Results.NotFound();
     c.Response.Headers.CacheControl = "public, max-age=2592000, immutable"; // o id do arquivo na URL muda quando a foto é trocada
-    if (reduzidas.EmMemoria(arquivo, largura) is { } pronta) return Results.File(pronta, "image/webp");
-    if (await s.BaixarFotoNoSiteAsync(arquivo, c.RequestAborted) is not { } original) return Results.NotFound();
-    return FotosReduzidas.Reduzivel(original.Tipo) && reduzidas.Obter(arquivo, largura, () => original.Dados) is { } webp
+    // pedidos simultâneos da mesma foto baixam e reduzem uma vez só; só imagem: nada de repassar outro tipo sem login
+    return await reduzidas.ObterAsync(arquivo, largura, () => s.BaixarFotoNoSiteAsync(arquivo)) is { } webp
         ? Results.File(webp, "image/webp")
-        : Results.NotFound(); // só imagem: nada de repassar outro tipo de arquivo sem login
+        : Results.NotFound();
 });
 
 // Página exclusiva do imóvel (landing page): /imovel/{slug}, aberta sem login quando publicada (rascunho: só usuários
@@ -626,9 +625,9 @@ manutencaoPublica.MapGet("aprovacao/{token}/cotacao/{orcamento:guid}", async (st
     var a = await s.CotacaoPublicaAsync(token, orcamento, c.RequestAborted);
     if (a is null) return Results.NotFound();
     c.Response.Headers.CacheControl = "private, no-store";
-    // PDF e imagens abrem no navegador; outros tipos baixam
-    var abre = a.Tipo == "application/pdf" || a.Tipo.StartsWith("image/", StringComparison.Ordinal);
-    return abre ? Results.File(a.Dados, a.Tipo) : Results.File(a.Dados, a.Tipo, a.Nome);
+    // só PDF e imagens comuns abrem no navegador; o resto (SVG e HTML podem conter script) é sempre baixado
+    var seguro = RegrasImovel.ArquivoSeguro(a.Nome, a.Tipo);
+    return seguro.Download ? Results.File(a.Dados, seguro.ContentType, a.Nome) : Results.File(a.Dados, seguro.ContentType);
 });
 manutencaoPublica.MapGet("chamado/{token}", async (string token, string? ok, string? erro, HttpContext c, ManutencaoService s) =>
 {
@@ -714,13 +713,15 @@ paginaImovel.MapPost("{slug}/formulario", async (string slug, HttpContext c, Con
     if (porScript) return erro is null ? Results.Ok(new { ok = true }) : Results.BadRequest(new { ok = false, erro });
     return Results.Redirect($"/{PaginasImovelService.Caminho(slug)}?contato={(erro is null ? "ok" : "erro")}#contato");
 }).DisableAntiforgery();
-paginaImovel.MapGet("{slug}/compartilhar.jpg", async (string slug, HttpContext c, PaginasImovelService s) =>
+paginaImovel.MapGet("{slug}/compartilhar.jpg", async (string slug, HttpContext c, PaginasImovelService s, FotosReduzidas reduzidas) =>
 {
     var u = UsuarioAtual.De(c.User);
-    if (await s.ImagemCompartilhamentoAsync(slug, u, c.RequestAborted) is not { } img) return Results.NotFound();
+    if (await s.CapaCompartilhamentoAsync(slug, u, c.RequestAborted) is not { } capa) return Results.NotFound();
+    // gerada uma vez por foto (chave = arquivo do Drive, que muda quando a foto é trocada)
+    if (await reduzidas.CompartilhamentoAsync(capa.ArquivoChave, () => s.GerarCompartilhamentoAsync(capa)) is not { } jpeg) return Results.NotFound();
     // o endereço leva a versão da foto (?v=): trocou a foto, muda o endereço; por isso o cache pode ser longo
     c.Response.Headers.CacheControl = u is null ? "public, max-age=86400" : "private, max-age=300";
-    return Results.File(img.Jpeg, "image/jpeg");
+    return Results.File(jpeg, "image/jpeg");
 });
 paginaImovel.MapGet("{slug}/foto/{midiaId:guid}/{arquivo}", async (string slug, Guid midiaId, string arquivo, int? l, HttpContext c,
     PaginasImovelService s, FotosReduzidas reduzidas) =>
@@ -731,11 +732,12 @@ paginaImovel.MapGet("{slug}/foto/{midiaId:guid}/{arquivo}", async (string slug, 
     // o original só é baixado do Drive quando ela ainda não existe (antes, cada foto baixava o original: ~1 s por foto)
     if (!await s.FotoVisivelAsync(slug, midiaId, arquivo, u, c.RequestAborted)) return Results.NotFound();
     c.Response.Headers.CacheControl = u is null ? "public, max-age=2592000, immutable" : "private, max-age=86400";
-    if (reduzidas.EmMemoria(arquivo, largura) is { } pronta) return Results.File(pronta, "image/webp");
+    if (await reduzidas.ObterAsync(arquivo, largura, () => s.FotoAsync(slug, midiaId, arquivo, u)) is { } webp)
+        return Results.File(webp, "image/webp");
+    // formato que não se reduz (HEIC, GIF...): o original, só se for imagem comum (nada de repassar outro tipo sem login)
     if (await s.FotoAsync(slug, midiaId, arquivo, u, c.RequestAborted) is not { } original) return Results.NotFound();
-    return FotosReduzidas.Reduzivel(original.Tipo) && reduzidas.Obter(arquivo, largura, () => original.Dados) is { } webp
-        ? Results.File(webp, "image/webp")
-        : Results.File(original.Dados, original.Tipo);
+    var seguro = RegrasImovel.ArquivoSeguro(arquivo, original.Tipo);
+    return seguro.Download ? Results.NotFound() : Results.File(original.Dados, seguro.ContentType);
 });
 // QR code da página (para placa, panfleto, cartão): PNG que abre o link com a origem "qrcode" para a medição.
 imovel.MapGet("pagina/qr.png", async (Guid id, HttpContext c, PaginasImovelService s, InovabensOpcoes op) =>
@@ -816,12 +818,13 @@ app.MapGet("/financeiro/lancamentos/{id:guid}/bpo.pdf", (Guid id, HttpContext c,
     Baixar(c, u => s.PdfAsync(u, id, c.RequestAborted))).RequireAuthorization(Permissoes.FinanceiroEditar);
 
 // Google Agenda: mesmos caminhos da API Node, para não mudar a configuração no Google Cloud Console.
-app.MapGet("/api/v1/integracoes/google/callback", async (string? code, string? state, string? error, GoogleService g, ILogger<Program> log) =>
+app.MapGet("/api/v1/integracoes/google/callback", async (string? code, string? state, string? error, HttpContext c, GoogleService g, ILogger<Program> log) =>
 {
     if (error is not null || code is null || state is null) return Results.Redirect("/agenda?google=cancelado");
     try
     {
-        return Results.Redirect(await g.CallbackAsync(code, state));
+        // o cookie de sessão (SameSite=Lax) vem junto na volta do Google: liga a agenda só a quem iniciou
+        return Results.Redirect(await g.CallbackAsync(code, state, UsuarioAtual.De(c.User)?.Id));
     }
     catch (Exception e)
     {
@@ -942,6 +945,25 @@ app.MapRazorComponents<App>()
 
 app.Run();
 
+/// <summary>
+/// Qual teto de requisições vale para o pedido. O caminho é normalizado (minúsculas, sem barra final) como o
+/// roteamento faz: "/Login/" e ".../Formulario" chegam às mesmas telas e não podem escapar do limite.
+/// </summary>
+static LimiteRequisicao LimiteDaRequisicao(HttpRequest r)
+{
+    var p = (r.Path.Value ?? "").TrimEnd('/').ToLowerInvariant();
+    bool Em(string raiz) => p == raiz || p.StartsWith(raiz + "/", StringComparison.Ordinal);
+    if (!HttpMethods.IsPost(r.Method))
+        // páginas de imóvel (/imovel/...) também: a imagem de compartilhamento e as fotos são processadas no servidor
+        return Em("/site") || Em("/portal") || Em("/" + PaginasImovelService.Prefixo) ? LimiteRequisicao.Site : LimiteRequisicao.Nenhum;
+    if (p == "/login") return LimiteRequisicao.Login;
+    // formulário de contato das páginas de imóvel e links públicos da manutenção (inquilino abre chamado,
+    // proprietário aprova) e pedido de reserva da temporada: poucos envios por endereço, contra spam
+    return (Em("/" + PaginasImovelService.Prefixo) && p.EndsWith("/formulario", StringComparison.Ordinal))
+        || Em("/chamado") || Em("/aprovacao") || Em("/site/temporada")
+        ? LimiteRequisicao.Formulario : LimiteRequisicao.Nenhum;
+}
+
 /// <summary>Gera o relatório e devolve como download; erros de acesso viram 403/404 em vez de página de erro.</summary>
 static async Task<IResult> Baixar(HttpContext c, Func<UsuarioAtual, Task<Arquivo>> gerar)
 {
@@ -956,13 +978,13 @@ static async Task<IResult> Baixar(HttpContext c, Func<UsuarioAtual, Task<Arquivo
 }
 
 /// <summary>
-/// A cada 15 min relê usuário, perfil e permissões no banco: usuário desativado perde o acesso e
+/// A cada 5 min relê usuário, perfil e permissões no banco: usuário desativado perde o acesso e
 /// mudanças de perfil passam a valer sem novo login (papel que o access token curto tinha na versão Node);
 /// troca de senha encerra as demais sessões.
 /// </summary>
 static async Task RevalidarSessao(CookieValidatePrincipalContext ctx)
 {
-    if (ctx.Properties.IssuedUtc is { } emitido && DateTimeOffset.UtcNow - emitido < TimeSpan.FromMinutes(15)) return;
+    if (ctx.Properties.IssuedUtc is { } emitido && DateTimeOffset.UtcNow - emitido < RevalidacaoCircuito.Intervalo) return;
     var sessao = UsuarioAtual.De(ctx.Principal);
     var atual = sessao is null ? null : await ctx.HttpContext.RequestServices.GetRequiredService<AuthService>().RecarregarAsync(sessao.Id);
     // selo diferente = a senha foi trocada (por ele ou por um administrador) depois deste login
@@ -975,3 +997,5 @@ static async Task RevalidarSessao(CookieValidatePrincipalContext ctx)
     ctx.ReplacePrincipal(atual.ParaPrincipal());
     ctx.ShouldRenew = true;
 }
+
+enum LimiteRequisicao { Nenhum, Site, Login, Formulario }

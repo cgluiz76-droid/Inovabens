@@ -67,7 +67,7 @@ public sealed class UsuariosService(IDbContextFactory<InovabensDb> fabrica, Audi
 
     /// <summary>
     /// Troca de senha, desativação ou mudança de perfil derrubam as sessões do usuário na próxima revalidação
-    /// (até 15 min). Ninguém desativa nem troca o perfil da própria conta.
+    /// (até 5 min, também nas telas já abertas). Ninguém desativa nem troca o perfil da própria conta.
     /// </summary>
     public async Task AtualizarAsync(UsuarioAtual u, Guid id, UsuarioForm form)
     {

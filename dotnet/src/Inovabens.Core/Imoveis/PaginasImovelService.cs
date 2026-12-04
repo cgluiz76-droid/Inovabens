@@ -486,19 +486,28 @@ public sealed class PaginasImovelService(
     /// Imagem da prévia do link (1200×630 JPEG): a foto de abertura, pela cópia pública de 1200 px no R2 quando houver
     /// (mais leve que o original do Drive). Null = sem foto pública ou sem acesso.
     /// </summary>
-    public async Task<(byte[] Jpeg, string Versao)?> ImagemCompartilhamentoAsync(string slug, UsuarioAtual? u, CancellationToken ct = default)
+    /// <summary>
+    /// Foto de abertura usada na prévia do link, se a página pode ser vista por quem pede. Só consulta o banco: a
+    /// imagem é gerada por <see cref="GerarCompartilhamentoAsync"/>, e quem chama guarda o resultado por foto
+    /// (a rota é pública; gerar a cada pedido deixava qualquer um ocupar o servidor).
+    /// </summary>
+    public async Task<ImovelMidia?> CapaCompartilhamentoAsync(string slug, UsuarioAtual? u, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
         var (p, im) = await Visivel(db, slug, u, ct);
         if (p is null || im is null) return null;
-        var m = (await FotosPublicas(db, im.Id, ct))
+        return (await FotosPublicas(db, im.Id, ct))
             .OrderByDescending(x => x.Id == p.FotoCapaId).ThenByDescending(x => x.Capa).ThenBy(x => x.Ordem).FirstOrDefault();
-        if (m is null) return null;
+    }
+
+    /// <summary>Imagem 1200×630 da prévia a partir da foto de abertura. Null se a foto não existir ou não decodificar.</summary>
+    public async Task<byte[]?> GerarCompartilhamentoAsync(ImovelMidia m, CancellationToken ct = default)
+    {
         byte[]? dados = null;
         if (PublicacaoFotosService.Situacao(m) == SituacaoPublicacao.Publicada)
             dados = await publico.BaixarAsync(PublicacaoFotosService.ChaveVersao(m.PublicaChave!, PublicacaoFotosService.LarguraFicha), ct);
         dados ??= (await drive.BaixarAsync(m.ArquivoChave, ct))?.Dados;
-        return dados is not null && ImagemFoto.Compartilhamento(dados) is { } jpeg ? (jpeg, m.ArquivoChave) : null;
+        return dados is null ? null : ImagemFoto.Compartilhamento(dados);
     }
 
     /// <summary>Versão da imagem de prévia (muda quando a foto de abertura muda): entra no endereço para o cache dos apps.</summary>

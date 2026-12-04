@@ -121,7 +121,8 @@
             }
             else
             {
-                <CascadingValue Value="usuario" IsFixed="true">
+                @* sem IsFixed: a revalidação do circuito troca o usuário quando o perfil ou as permissões mudam *@
+                <CascadingValue Value="usuario">
                     @Body
                 </CascadingValue>
             }
@@ -163,6 +164,7 @@
     private Task<AuthenticationState>? AuthState { get; set; }
 
     private UsuarioAtual? usuario;
+    private System.Security.Claims.ClaimsPrincipal? principalAtual;
     private BuscaGlobal? busca;
     private int alertas;
     private int atrasados;
@@ -171,7 +173,14 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (AuthState is not null) usuario = UsuarioAtual.De((await AuthState).User);
+        // só recria o usuário quando a sessão muda (revalidação): um objeto novo a cada navegação faria todas as
+        // telas que recebem o usuário recarregarem à toa
+        var principal = AuthState is null ? null : (await AuthState).User;
+        if (!ReferenceEquals(principal, principalAtual))
+        {
+            principalAtual = principal;
+            usuario = UsuarioAtual.De(principal);
+        }
         await ContarAlertas();
     }
 

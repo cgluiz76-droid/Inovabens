@@ -133,11 +133,17 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
         return "https://accounts.google.com/o/oauth2/v2/auth?" + string.Join('&', q.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value)}"));
     }
 
-    /// <summary>Volta do Google: troca o code pelo refresh token (guardado cifrado) e devolve para onde redirecionar.</summary>
-    public async Task<string> CallbackAsync(string code, string state)
+    /// <summary>
+    /// Volta do Google: troca o code pelo refresh token (guardado cifrado) e devolve para onde redirecionar.
+    /// <paramref name="usuarioSessao"/> é quem está logado no navegador que voltou do Google: tem de ser quem iniciou
+    /// a conexão, senão alguém mandaria o próprio link de autorização a um colega e ligaria a agenda dele à sua conta.
+    /// </summary>
+    public async Task<string> CallbackAsync(string code, string state, Guid? usuarioSessao)
     {
         Exigir();
         var usuarioId = AssinaturaGoogle.LerEstado(op.SegredoHmac, state, DateTimeOffset.UtcNow) ?? throw new RegraNegocioException("state", "Estado OAuth inválido ou expirado");
+        if (usuarioSessao != usuarioId)
+            throw new RegraNegocioException("state", "A conexão com o Google precisa ser concluída pelo mesmo usuário que a iniciou, logado neste navegador.");
         using var r = await Http.PostAsync("https://oauth2.googleapis.com/token", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["code"] = code, ["client_id"] = op.Integracoes.GoogleClientId!, ["client_secret"] = op.Integracoes.GoogleClientSecret!,
@@ -373,6 +379,12 @@ public sealed class GoogleService(IDbContextFactory<InovabensDb> fabrica, Inovab
         if (MapeamentoGoogle.CodigoImovelNoTexto(ev) is not { } codigo) return '-'; // evento pessoal: ignorado
         var imovelId = await db.Imoveis.Where(i => (i.Codigo == codigo || i.CodigoAntigo == codigo) && i.ExcluidoEm == null).Select(i => (Guid?)i.Id).SingleOrDefaultAsync(ct);
         if (imovelId is null) return '-';
+        // mesmas regras de quem cria pela agenda: o dono da conta Google precisa estar ativo, poder criar
+        // compromissos e ter acesso ao imóvel (o Corretor só nos seus); senão o evento é ignorado
+        var dono = await Servicos.AuthService.CarregarAsync(db, conta.UsuarioId, ct);
+        if (dono is null || !dono.Pode(Permissoes.AgendaCriar)) return '-';
+        try { await Servicos.Acesso.ImovelComAcesso(db, dono, imovelId.Value, rastrear: false); }
+        catch (AcessoNegadoException) { return '-'; }
         var tipo = Regex.IsMatch(dados.Titulo, "visita", RegexOptions.IgnoreCase) ? TipoCompromisso.VISITA
             : Regex.IsMatch(dados.Titulo, "reuni", RegexOptions.IgnoreCase) ? TipoCompromisso.REUNIAO : TipoCompromisso.TAREFA;
         db.Compromissos.Add(new Compromisso

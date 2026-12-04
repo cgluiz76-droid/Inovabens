@@ -64,10 +64,9 @@ public class SegurancaTests
     [InlineData(4, null)]
     [InlineData(5, 5.0)]
     [InlineData(6, 10.0)]
-    [InlineData(7, 20.0)]
-    [InlineData(13, 1280.0)]
-    [InlineData(14, 1440.0)]
-    [InlineData(5000, 1440.0)]
+    [InlineData(7, 15.0)]
+    [InlineData(14, 15.0)]
+    [InlineData(5000, 15.0)]
     public void Bloqueio_progressivo_do_login(int falhas, double? minutos) =>
         Assert.Equal(minutos is { } m ? TimeSpan.FromMinutes(m) : null, AuthService.TempoDeBloqueio(falhas));
 
